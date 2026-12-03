@@ -150,6 +150,14 @@ class MediaRepository(context: Context) {
     val audioSessionId: Int
         get() = exoPlayer.audioSessionId
 
+    fun getDurationMs(): Long = exoPlayer.duration.coerceAtLeast(0L)
+
+    fun getPositionMs(): Long = exoPlayer.currentPosition
+
+    fun seekToPosition(positionMs: Long) {
+        exoPlayer.seekTo(0, positionMs)
+    }
+
     fun getCover(track: Track): Bitmap? = try {
         metadataRetriever.setDataSource(track.uri)
         val art = metadataRetriever.getEmbeddedPicture() ?: return null

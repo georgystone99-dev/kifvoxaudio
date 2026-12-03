@@ -28,6 +28,12 @@ class PlayerViewModel(
     private val _likedTrackIds = MutableStateFlow<Set<Long>>(emptySet())
     val likedTrackIds: StateFlow<Set<Long>> = _likedTrackIds.asStateFlow()
 
+    private val _queue = MutableStateFlow<List<Track>>(emptyList())
+    val queue: StateFlow<List<Track>> = _queue.asStateFlow()
+
+    private val _voiceListening = MutableStateFlow(false)
+    val voiceListening: StateFlow<Boolean> = _voiceListening.asStateFlow()
+
     private val likesPrefs = application.getSharedPreferences("voxapp_likes", Context.MODE_PRIVATE)
 
     fun loadTracks(contentResolver: ContentResolver) {
@@ -53,10 +59,34 @@ class PlayerViewModel(
         }
     }
 
-    fun play(track: Track) {
+    fun play(track: Track, queue: List<Track> = emptyList<Track>()) {
         mediaRepository.play(track)
         _currentTrack.value = track
         _isPlaying.value = true
+        if (queue.isNotEmpty()) {
+            _queue.value = queue
+        }
+    }
+
+    fun getQueue(): List<Track> = _queue.value
+
+    fun setVoiceListening(enabled: Boolean) {
+        _voiceListening.value = enabled
+    }
+
+    fun getDurationMs(): Long = mediaRepository.getDurationMs()
+
+    fun getPositionMs(): Long = mediaRepository.getPositionMs()
+
+    fun seekToPosition(positionMs: Long) {
+        mediaRepository.seekToPosition(positionMs)
+    }
+
+    fun cycleSpeed() {
+        val speeds = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val currentIndex = speeds.indices.firstOrNull { speeds[it] == _speed.value }?.coerceAtLeast(0) ?: 0
+        val nextSpeed = speeds[(currentIndex + 1) % speeds.size]
+        setSpeed(nextSpeed)
     }
 
     fun playPause() {

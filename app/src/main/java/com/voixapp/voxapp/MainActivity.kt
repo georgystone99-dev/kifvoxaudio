@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -33,6 +34,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,7 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.delay
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -80,6 +89,7 @@ class MainActivity : ComponentActivity() {
             context = this,
             onListeningStateChanged = { listening ->
                 voiceListeningState.value = listening
+                playerViewModel.setVoiceListening(listening)
                 mediaRepository.setDuckingEnabled(listening)
             },
             onCommand = { command -> handleVoiceCommand(command) },
@@ -92,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 trialManager = trialManager,
                 onBandLevelChange = { band, level -> applyEqualizer(band, level) },
                 onLanguageChange = { languageTag -> voiceCommandManager.setLanguage(languageTag) },
+                onMicClick = { handleVoiceToggle() },
             )
         }
     }
@@ -164,15 +175,18 @@ fun VoxApp(
     trialManager: TrialManager,
     onBandLevelChange: (Int, Int) -> Unit,
     onLanguageChange: (String) -> Unit,
+    onMicClick: () -> Unit,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
     val speed by playerViewModel.speed.collectAsState()
     val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
+    val voiceListening by playerViewModel.voiceListening.collectAsState()
 
     var destination by remember { mutableStateOf(AppDestination.Player) }
     var isMenuOpen by remember { mutableStateOf(false) }
+    var showFullPlayer by remember { mutableStateOf(false) }
     var equalizerLevels by remember { mutableStateOf(listOf(0, 0, 0, 0, 0)) }
     var isCarMode by remember { mutableStateOf(false) }
     var darkTheme by remember { mutableStateOf(true) }
@@ -190,6 +204,7 @@ fun VoxApp(
                 AppDestination.Player -> PlayerScreen(
                     playerViewModel = playerViewModel,
                     onMenuToggle = { isMenuOpen = !isMenuOpen },
+                    onOpenFullPlayer = { showFullPlayer = true },
                 )
                 AppDestination.Equalizer -> EqualizerScreen(
                     levels = equalizerLevels,
@@ -224,6 +239,14 @@ fun VoxApp(
                 onDismiss = { isMenuOpen = false },
                 onSelectDestination = { destination = it; isMenuOpen = false },
             )
+            if (showFullPlayer) {
+                FullPlayerSheet(
+                    playerViewModel = playerViewModel,
+                    voiceListening = voiceListening,
+                    onMicClick = onMicClick,
+                    onClose = { showFullPlayer = false },
+                )
+            }
         }
     }
 }
@@ -232,6 +255,7 @@ fun VoxApp(
 fun PlayerScreen(
     playerViewModel: PlayerViewModel,
     onMenuToggle: () -> Unit,
+    onOpenFullPlayer: () -> Unit,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
@@ -286,7 +310,7 @@ fun PlayerScreen(
                                 track = track,
                                 isCurrent = track.id == currentTrack?.id,
                                 isLiked = likedTrackIds.contains(track.id),
-                                onClick = { playerViewModel.play(track) },
+                                onClick = { playerViewModel.play(track, visibleTracks) },
                                 onLike = { playerViewModel.toggleLike(track.id) },
                             )
                         }
@@ -305,7 +329,7 @@ fun PlayerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { albumTracks.firstOrNull()?.let { playerViewModel.play(it) } }
+                                .clickable { albumTracks.firstOrNull()?.let { playerViewModel.play(it, albumTracks.toList()) } }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -331,7 +355,7 @@ fun PlayerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { folderTracks.firstOrNull()?.let { playerViewModel.play(it) } }
+                                .clickable { folderTracks.firstOrNull()?.let { playerViewModel.play(it, folderTracks.toList()) } }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -356,7 +380,7 @@ fun PlayerScreen(
                                 track = track,
                                 isCurrent = track.id == currentTrack?.id,
                                 isLiked = true,
-                                onClick = { playerViewModel.play(track) },
+                                onClick = { playerViewModel.play(track, favorites) },
                                 onLike = { playerViewModel.toggleLike(track.id) },
                             )
                         }
@@ -369,6 +393,7 @@ fun PlayerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onOpenFullPlayer() }
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -392,6 +417,117 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun FullPlayerSheet(
+    playerViewModel: PlayerViewModel,
+    voiceListening: Boolean,
+    onMicClick: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val currentTrack by playerViewModel.currentTrack.collectAsState()
+    val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val speed by playerViewModel.speed.collectAsState()
+    val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
+    val queue by playerViewModel.queue.collectAsState()
+    var positionMs by remember { mutableStateOf(0L) }
+    var showQueue by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentTrack) {
+        positionMs = 0L
+        while (true) {
+            positionMs = playerViewModel.getPositionMs()
+            delay(500)
+        }
+    }
+
+    val durationMs = playerViewModel.getDurationMs()
+    val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (currentTrack == null) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(text = "Aucune musique trouv\u00e9e.", style = MaterialTheme.typography.bodyLarge)
+                Spacer(modifier = Modifier.size(16.dp))
+                TextButton(onClick = onClose) { Text("Fermer") }
+            }
+        } else if (showQueue && queue.isNotEmpty()) {
+            LazyColumn(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                items(queue, key = { it.id }) { track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { playerViewModel.play(track, queue) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = track.title, style = MaterialTheme.typography.bodyLarge)
+                            Text(text = track.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (track.id == currentTrack?.id) {
+                            Text(text = "En cours", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                val context = LocalContext.current
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(currentTrack?.uri).build(),
+                    contentDescription = currentTrack?.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(280.dp).clip(RoundedCornerShape(16.dp)),
+                )
+                Spacer(modifier = Modifier.size(16.dp))
+                Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleLarge)
+                Text(text = currentTrack?.artist ?: "", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.size(16.dp))
+                Slider(
+                    value = progress,
+                    onValueChange = { fraction ->
+                        if (durationMs > 0) {
+                            playerViewModel.seekToPosition((fraction * durationMs).toLong())
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.size(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { playerViewModel.previous() }) { Text("Precedent") }
+                    TextButton(onClick = { playerViewModel.playPause() }) { Text(if (isPlaying) "Pause" else "Lecture") }
+                    TextButton(onClick = { playerViewModel.next() }) { Text("Suivant") }
+                }
+                Spacer(modifier = Modifier.size(16.dp))
+                TextButton(onClick = onMicClick) { Text(if (voiceListening) "Micro: FR/EN (Actif)" else "Micro: FR/EN") }
+                Spacer(modifier = Modifier.size(24.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente") }
+                    IconButton(onClick = { currentTrack?.let { playerViewModel.toggleLike(it.id) } }) { Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "Ajouter aux Favoris") }
+                    TextButton(onClick = { playerViewModel.cycleSpeed() }) { Text(text = "Vitesse ${speed}x") }
+                }
+            }
+        }
+
+        TextButton(modifier = Modifier.align(Alignment.TopEnd), onClick = onClose) { Text("Fermer") }
     }
 }
 
@@ -526,7 +662,7 @@ fun CarModeScreen(
             style = MaterialTheme.typography.bodyLarge,
         )
         Spacer(modifier = Modifier.size(24.dp))
-        Button(onClick = onToggleCarMode) {
+        Button(onClick = onToggleCarMode, modifier = Modifier.fillMaxWidth()) {
             Text(if (isCarMode) "Desactiver" else "Activer")
         }
     }
