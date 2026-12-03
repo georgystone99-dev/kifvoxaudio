@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 
 enum class AppDestination {
     Player,
@@ -48,16 +54,21 @@ enum class AppDestination {
     Settings,
 }
 
+enum class LibraryTab {
+    Library,
+    Albums,
+    Folders,
+    Playlists,
+}
+
 class MainActivity : ComponentActivity() {
 
     lateinit var mediaRepository: MediaRepository
     lateinit var trialManager: TrialManager
     lateinit var voiceCommandManager: VoiceCommandManager
+    lateinit var playerViewModel: PlayerViewModel
 
-    val isPlayingState = mutableStateOf(false)
-    val currentTrackState = mutableStateOf<Track?>(null)
     val voiceListeningState = mutableStateOf(false)
-
     var equalizer: Equalizer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,22 +84,14 @@ class MainActivity : ComponentActivity() {
             },
             onCommand = { command -> handleVoiceCommand(command) },
         )
+        playerViewModel = PlayerViewModel(this.application, mediaRepository)
+        playerViewModel.loadTracks(contentResolver = this.contentResolver)
         setContent {
             VoxApp(
-                tracks = mediaRepository.getTracks(),
-                currentTrack = currentTrackState.value,
-                isPlaying = isPlayingState.value,
-                isVoiceListening = voiceListeningState.value,
-                trialExpired = trialManager.isTrialExpired(),
-                onPlayPause = { handlePlayPause() },
-                onNext = { handleNextTrack() },
-                onPrevious = { handlePreviousTrack() },
-                onStop = { handleStopPlayback() },
-                onTrackSelect = { track -> handleTrackSelect(track) },
-                onVoiceToggle = { handleVoiceToggle() },
+                playerViewModel = playerViewModel,
+                trialManager = trialManager,
                 onBandLevelChange = { band, level -> applyEqualizer(band, level) },
                 onLanguageChange = { languageTag -> voiceCommandManager.setLanguage(languageTag) },
-                trialManager = trialManager,
             )
         }
     }
@@ -100,41 +103,23 @@ class MainActivity : ComponentActivity() {
     }
 
     fun handlePlayPause() {
-        if (isPlayingState.value) {
-            mediaRepository.pause()
-            isPlayingState.value = false
-            stopVoiceListening()
-        } else {
-            currentTrackState.value?.let { track ->
-                mediaRepository.play(track)
-                currentTrackState.value = track
-                isPlayingState.value = true
-                startVoiceListening()
-            }
-        }
+        playerViewModel.playPause()
     }
 
     fun handleNextTrack() {
-        mediaRepository.next()
-        currentTrackState.value = mediaRepository.getCurrentTrack()
+        playerViewModel.next()
     }
 
     fun handlePreviousTrack() {
-        mediaRepository.previous()
-        currentTrackState.value = mediaRepository.getCurrentTrack()
+        playerViewModel.previous()
     }
 
     fun handleStopPlayback() {
-        mediaRepository.stop()
-        isPlayingState.value = false
-        stopVoiceListening()
+        playerViewModel.stop()
     }
 
     fun handleTrackSelect(track: Track) {
-        mediaRepository.play(track)
-        currentTrackState.value = track
-        isPlayingState.value = true
-        startVoiceListening()
+        playerViewModel.play(track)
     }
 
     fun handleVoiceToggle() {
@@ -146,29 +131,14 @@ class MainActivity : ComponentActivity() {
             return
         }
         when (command) {
-            VoiceCommandManager.VoiceCommand.PLAY -> if (!isPlayingState.value) playCurrentTrack()
-            VoiceCommandManager.VoiceCommand.PAUSE -> pausePlayback()
-            VoiceCommandManager.VoiceCommand.STOP -> stopPlayback()
-            VoiceCommandManager.VoiceCommand.NEXT -> handleNextTrack()
-            VoiceCommandManager.VoiceCommand.PREVIOUS -> handlePreviousTrack()
+            VoiceCommandManager.VoiceCommand.PLAY -> {
+                playerViewModel.currentTrack.value?.let { playerViewModel.play(it) }
+            }
+            VoiceCommandManager.VoiceCommand.PAUSE -> playerViewModel.pause()
+            VoiceCommandManager.VoiceCommand.STOP -> playerViewModel.stop()
+            VoiceCommandManager.VoiceCommand.NEXT -> playerViewModel.next()
+            VoiceCommandManager.VoiceCommand.PREVIOUS -> playerViewModel.previous()
         }
-    }
-
-    fun playCurrentTrack() {
-        val track = mediaRepository.getCurrentTrack() ?: return
-        mediaRepository.play(track)
-        currentTrackState.value = track
-        isPlayingState.value = true
-    }
-
-    fun pausePlayback() {
-        mediaRepository.pause()
-        isPlayingState.value = false
-    }
-
-    fun stopPlayback() {
-        mediaRepository.stop()
-        isPlayingState.value = false
     }
 
     fun startVoiceListening() {
@@ -190,21 +160,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun VoxApp(
-    tracks: List<Track>,
-    currentTrack: Track?,
-    isPlaying: Boolean,
-    isVoiceListening: Boolean,
-    trialExpired: Boolean,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onStop: () -> Unit,
-    onTrackSelect: (Track) -> Unit,
-    onVoiceToggle: () -> Unit,
+    playerViewModel: PlayerViewModel,
+    trialManager: TrialManager,
     onBandLevelChange: (Int, Int) -> Unit,
     onLanguageChange: (String) -> Unit,
-    trialManager: TrialManager,
 ) {
+    val tracks by playerViewModel.tracks.collectAsState()
+    val currentTrack by playerViewModel.currentTrack.collectAsState()
+    val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val speed by playerViewModel.speed.collectAsState()
+    val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
+
     var destination by remember { mutableStateOf(AppDestination.Player) }
     var isMenuOpen by remember { mutableStateOf(false) }
     var equalizerLevels by remember { mutableStateOf(listOf(0, 0, 0, 0, 0)) }
@@ -222,17 +188,8 @@ fun VoxApp(
         ) {
             when (destination) {
                 AppDestination.Player -> PlayerScreen(
-                    tracks = tracks,
-                    currentTrack = currentTrack,
-                    isPlaying = isPlaying,
-                    isVoiceListening = isVoiceListening,
-                    trialExpired = trialExpired,
-                    onPlayPause = onPlayPause,
-                    onNext = onNext,
-                    onPrevious = onPrevious,
-                    onStop = onStop,
-                    onTrackSelect = onTrackSelect,
-                    onVoiceToggle = onVoiceToggle,
+                    playerViewModel = playerViewModel,
+                    onMenuToggle = { isMenuOpen = !isMenuOpen },
                 )
                 AppDestination.Equalizer -> EqualizerScreen(
                     levels = equalizerLevels,
@@ -273,110 +230,180 @@ fun VoxApp(
 
 @Composable
 fun PlayerScreen(
-    tracks: List<Track>,
-    currentTrack: Track?,
-    isPlaying: Boolean,
-    isVoiceListening: Boolean,
-    trialExpired: Boolean,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onStop: () -> Unit,
-    onTrackSelect: (Track) -> Unit,
-    onVoiceToggle: () -> Unit,
+    playerViewModel: PlayerViewModel,
+    onMenuToggle: () -> Unit,
 ) {
+    val tracks by playerViewModel.tracks.collectAsState()
+    val currentTrack by playerViewModel.currentTrack.collectAsState()
+    val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val speed by playerViewModel.speed.collectAsState()
+    val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
+
+    var selectedTab by remember { mutableStateOf(LibraryTab.Library) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        Spacer(modifier = Modifier.size(16.dp))
-        Text(
-            text = "VoxApp",
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Spacer(modifier = Modifier.size(8.dp))
-        Text(
-            text = if (isVoiceListening) "Reconnaissance vocale en cours" else "Pret a ecouter",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(modifier = Modifier.size(24.dp))
-
-        Box(
+        Row(
             modifier = Modifier
-                .size(220.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = currentTrack?.title ?: "Aucune lecture",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.titleLarge,
-            )
-        }
-
-        Spacer(modifier = Modifier.size(8.dp))
-        Text(
-            text = "${currentTrack?.title ?: ""} - ${currentTrack?.artist ?: ""}",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-
-        Spacer(modifier = Modifier.size(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPrevious) {
-                Text("Precedent")
+            IconButton(onClick = onMenuToggle) {
+                Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Menu")
             }
-            Button(onClick = onPlayPause) {
-                Text(if (isPlaying) "Pause" else "Lecture")
+            Spacer(modifier = Modifier.weight(1f))
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Recherche") },
+                )
             }
-            Button(onClick = onNext) {
-                Text("Suivant")
-            }
-            Button(onClick = onStop) {
-                Text("Stop")
+            IconButton(onClick = { searchOpen = !searchOpen }) {
+                Icon(imageVector = Icons.Filled.Search, contentDescription = "Recherche")
             }
         }
 
-        Spacer(modifier = Modifier.size(12.dp))
-        val voiceStatus = if (isVoiceListening) "Arreter l'ecoute" else "Commande vocale"
-        TextButton(onClick = onVoiceToggle) {
-            Text(voiceStatus)
-        }
-
-        Spacer(modifier = Modifier.size(24.dp))
-        Text(
-            text = "Musiques",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.size(8.dp))
-        if (tracks.isEmpty()) {
-            Text(
-                text = "Aucune musique locale trouvée.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                items(tracks, key = { it.id }) { track ->
-                    TrackListItem(
-                        track = track,
-                        isCurrent = track.id == currentTrack?.id,
-                        onClick = { onTrackSelect(track) },
+        when (selectedTab) {
+            LibraryTab.Library -> {
+                val visibleTracks = playerViewModel.searchTracks(searchQuery)
+                if (visibleTracks.isEmpty()) {
+                    Text(
+                        text = "Aucune musique trouvée.",
+                        modifier = Modifier.padding(24.dp),
                     )
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        items(visibleTracks, key = { it.id }) { track ->
+                            TrackListItem(
+                                track = track,
+                                isCurrent = track.id == currentTrack?.id,
+                                isLiked = likedTrackIds.contains(track.id),
+                                onClick = { playerViewModel.play(track) },
+                                onLike = { playerViewModel.toggleLike(track.id) },
+                            )
+                        }
+                    }
+                }
+            }
+            LibraryTab.Albums -> {
+                val groupedAlbums = tracks.groupBy { it.album }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    groupedAlbums.entries.sortedBy { it.key }.forEach { (album, albumTracks) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { albumTracks.firstOrNull()?.let { playerViewModel.play(it) } }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = album,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(text = "${albumTracks.size} titre(s)")
+                        }
+                    }
+                }
+            }
+            LibraryTab.Folders -> {
+                val groupedFolders = tracks.groupBy { folderOf(it.uri) }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    groupedFolders.entries.sortedBy { it.key }.forEach { (folder, folderTracks) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { folderTracks.firstOrNull()?.let { playerViewModel.play(it) } }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = folder,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(text = "${folderTracks.size} fichier(s)")
+                        }
+                    }
+                }
+            }
+            LibraryTab.Playlists -> {
+                val favorites = playerViewModel.getFavorites()
+                if (favorites.isEmpty()) {
+                    Text(text = "Aucune playliste pour le moment.", modifier = Modifier.padding(24.dp))
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        items(favorites, key = { it.id }) { track ->
+                            TrackListItem(
+                                track = track,
+                                isCurrent = track.id == currentTrack?.id,
+                                isLiked = true,
+                                onClick = { playerViewModel.play(track) },
+                                onLike = { playerViewModel.toggleLike(track.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (currentTrack != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = currentTrack?.artist ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { playerViewModel.playPause() }) {
+                    Text(if (isPlaying) "Pause" else "Lecture")
+                }
+                TextButton(onClick = { playerViewModel.next() }) {
+                    Text("Suivant")
+                }
+                TextButton(onClick = { playerViewModel.previous() }) {
+                    Text("Precedent")
                 }
             }
         }
     }
 }
 
+private fun folderOf(uri: String): String = uri.substringBeforeLast('/', uri)
+
 @Composable
 private fun TrackListItem(
     track: Track,
     isCurrent: Boolean,
+    isLiked: Boolean,
     onClick: () -> Unit,
+    onLike: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -405,6 +432,9 @@ private fun TrackListItem(
             )
         }
         Spacer(modifier = Modifier.weight(1f))
+        TextButton(onClick = onLike) {
+            Text(text = if (isLiked) "Likes" else "Like")
+        }
         if (isCurrent) {
             Text(text = "En cours", style = MaterialTheme.typography.labelMedium)
         }

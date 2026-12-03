@@ -1,9 +1,11 @@
 package com.voixapp.voxapp
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 
@@ -37,6 +39,60 @@ class MediaRepository(context: Context) {
     }
 
     fun getTracks(): List<Track> = tracks.toList()
+
+    fun loadTracks(contentResolver: ContentResolver): List<Track> {
+        val tracks = mutableListOf<Track>()
+        val collection = MediaStore.Audio.Media.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DATA,
+        )
+        val selection = MediaStore.Audio.Media.IS_MUSIC + " = 1"
+        contentResolver.query(
+            collection,
+            projection,
+            selection,
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idColumn)
+                val title = cursor.getString(titleColumn) ?: "Unknown"
+                val artist = cursor.getString(artistColumn) ?: "Unknown"
+                val album = cursor.getString(albumColumn) ?: "Unknown"
+                val data = cursor.getString(dataColumn) ?: continue
+                tracks.add(Track(id, title, artist, album, data))
+            }
+        }
+        setTracks(tracks)
+        return tracks.toList()
+    }
+
+    fun searchTracks(query: String): List<Track> {
+        val q = query.trim().lowercase()
+        val allTracks = getTracks()
+        if (q.isEmpty()) {
+            return allTracks
+        }
+        return allTracks.filter { track ->
+            track.title.lowercase().contains(q) ||
+                track.artist.lowercase().contains(q) ||
+                track.album.lowercase().contains(q)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        exoPlayer.setPlaybackSpeed(speed)
+    }
 
     fun getCurrentTrack(): Track? = tracks.getOrNull(currentIndex)
 
