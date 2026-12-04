@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Build
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -242,6 +244,8 @@ fun VoxApp(
     var unlocked by remember { mutableStateOf(trialManager.isLifetimeUnlocked()) }
     var language by remember { mutableStateOf("fr-FR") }
 
+    BackHandler(enabled = showFullPlayer) { showFullPlayer = false }
+
     MaterialTheme(
         colorScheme = if (darkTheme) darkColorScheme(
             background = Color(0xFF12121A),
@@ -337,6 +341,10 @@ fun PlayerScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var createdAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
     var createdPlaylists by remember { mutableStateOf<List<List<Track>>>(emptyList()) }
+    var expandedMenuTrackId by remember { mutableStateOf<Long?>(null) }
+
+    BackHandler(enabled = searchOpen) { searchOpen = false }
+    BackHandler(enabled = selectedTab != LibraryTab.Library) { selectedTab = LibraryTab.Library }
 
     Scaffold(
         bottomBar = {
@@ -461,13 +469,30 @@ fun PlayerScreen(
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         items(visibleTracks, key = { it.id }) { track ->
-                            TrackListItem(
-                                track = track,
-                                isCurrent = track.id == currentTrack?.id,
-                                isLiked = likedTrackIds.contains(track.id),
-                                onClick = { playerViewModel.play(track, visibleTracks) },
-                                onLike = { playerViewModel.toggleLike(track.id) },
-                            )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                TrackListItem(
+                                    track = track,
+                                    isCurrent = track.id == currentTrack?.id,
+                                    isLiked = likedTrackIds.contains(track.id),
+                                    onClick = { playerViewModel.play(track, visibleTracks) },
+                                    onLike = { playerViewModel.toggleLike(track.id) },
+                                )
+                                IconButton(onClick = { expandedMenuTrackId = track.id }) {
+                                    Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Actions", tint = Color.White)
+                                }
+                                if (expandedMenuTrackId == track.id) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        TextButton(onClick = { playerViewModel.play(track, visibleTracks) }) { Text("Lire ensuite", color = Color.White) }
+                                        TextButton(onClick = { playerViewModel.play(track, listOf(track) + playerViewModel.getQueue().filter { it.id != track.id }) }) { Text("Ajouter a la file d'attente", color = Color.White) }
+                                        TextButton(onClick = { currentTrack?.let { createdPlaylists = createdPlaylists + listOf(listOf(it)) } }) { Text("Ajouter a une Playlist", color = Color.White) }
+                                        TextButton(onClick = { }) { Text("Etiquette", color = Color.White) }
+                                        TextButton(onClick = { }) { Text("Supprimer", color = Color.White) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -640,6 +665,16 @@ fun FullPlayerSheet(
                     modifier = Modifier.size(280.dp).clip(RoundedCornerShape(16.dp)),
                 )
                 Spacer(modifier = Modifier.size(16.dp))
+                Box(
+                    modifier = Modifier
+                        .size(280.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF4A1FA2), Color(0xFF12121A)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = "🎵", fontSize = 64.sp, color = Color(0xFFB388FF))
+                }
+                Spacer(modifier = Modifier.size(16.dp))
                 Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(text = currentTrack?.artist ?: "", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                 Spacer(modifier = Modifier.size(16.dp))
@@ -666,8 +701,8 @@ fun FullPlayerSheet(
                 )
                 Spacer(modifier = Modifier.size(24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente") }
-                    IconButton(onClick = { currentTrack?.let { playerViewModel.toggleLike(it.id) } }) { Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "Ajouter aux Favoris") }
+                    IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente", tint = Color.White) }
+                    IconButton(onClick = { currentTrack?.let { playerViewModel.toggleLike(it.id) } }) { Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "Ajouter aux Favoris", tint = Color.White) }
                     TextButton(onClick = { playerViewModel.cycleSpeed() }) { Text(text = "Vitesse ${speed}x", color = Color.White) }
                 }
             }
