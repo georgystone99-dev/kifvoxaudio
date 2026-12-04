@@ -1,10 +1,14 @@
 package com.voixapp.voxapp
 
 import android.media.audiofx.Equalizer
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,7 +82,12 @@ class MainActivity : ComponentActivity() {
     lateinit var playerViewModel: PlayerViewModel
 
     val voiceListeningState = mutableStateOf(false)
+    val musicPermissionState = mutableStateOf(false)
     var equalizer: Equalizer? = null
+
+    private val musicPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        musicPermissionState.value = granted
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +105,17 @@ class MainActivity : ComponentActivity() {
         )
         playerViewModel = PlayerViewModel(this.application, mediaRepository)
         playerViewModel.loadTracks(contentResolver = this.contentResolver)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            musicPermissionState.value = checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (!musicPermissionState.value) {
+                musicPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+            }
+        } else {
+            musicPermissionState.value = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            if (!musicPermissionState.value) {
+                musicPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
         setContent {
             VoxApp(
                 playerViewModel = playerViewModel,
@@ -103,6 +123,8 @@ class MainActivity : ComponentActivity() {
                 onBandLevelChange = { band, level -> applyEqualizer(band, level) },
                 onLanguageChange = { languageTag -> voiceCommandManager.setLanguage(languageTag) },
                 onMicClick = { handleVoiceToggle() },
+                musicPermissionGranted = musicPermissionState.value,
+                onRequestMusicPermission = { requestMusicPermission() },
             )
         }
     }
@@ -163,6 +185,19 @@ class MainActivity : ComponentActivity() {
         voiceCommandManager.stop()
     }
 
+    fun requestMusicPermission() {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            musicPermissionState.value = true
+        } else {
+            musicPermissionLauncher.launch(permission)
+        }
+    }
+
     fun applyEqualizer(band: Int, level: Int) {
         val eq = equalizer ?: Equalizer(0, mediaRepository.audioSessionId).also { equalizer = it }.also { it.setEnabled(true) }
         eq.setBandLevel(band.toShort(), level.toShort())
@@ -176,6 +211,8 @@ fun VoxApp(
     onBandLevelChange: (Int, Int) -> Unit,
     onLanguageChange: (String) -> Unit,
     onMicClick: () -> Unit,
+    musicPermissionGranted: Boolean,
+    onRequestMusicPermission: () -> Unit,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
@@ -195,7 +232,16 @@ fun VoxApp(
     var language by remember { mutableStateOf("fr-FR") }
 
     MaterialTheme(
-        colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme(),
+        colorScheme = if (darkTheme) darkColorScheme(
+            background = Color(0xFF121212),
+            surface = Color(0xFF1E1E1E),
+            surfaceVariant = Color(0xFF2A2A2A),
+            primary = Color(0xFFB388FF),
+            onBackground = Color(0xFFFFFFFF),
+            onSurface = Color(0xFFFFFFFF),
+            onSurfaceVariant = Color(0xFFE0E0E0),
+            onPrimary = Color(0xFFFFFFFF),
+        ) else lightColorScheme(),
     ) {
         Box(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -205,6 +251,8 @@ fun VoxApp(
                     playerViewModel = playerViewModel,
                     onMenuToggle = { isMenuOpen = !isMenuOpen },
                     onOpenFullPlayer = { showFullPlayer = true },
+                    musicPermissionGranted = musicPermissionGranted,
+                    onRequestMusicPermission = onRequestMusicPermission,
                 )
                 AppDestination.Equalizer -> EqualizerScreen(
                     levels = equalizerLevels,
@@ -256,6 +304,8 @@ fun PlayerScreen(
     playerViewModel: PlayerViewModel,
     onMenuToggle: () -> Unit,
     onOpenFullPlayer: () -> Unit,
+    musicPermissionGranted: Boolean,
+    onRequestMusicPermission: () -> Unit,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
@@ -297,6 +347,26 @@ fun PlayerScreen(
 
         when (selectedTab) {
             LibraryTab.Library -> {
+                if (!musicPermissionGranted) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "Autorisez l\u00e8cess à vos musiques pour écouter vos fichiers.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.size(16.dp))
+                        Button(onClick = onRequestMusicPermission) {
+                            Text("Autoriser l\u00e8cess aux musiques")
+                        }
+                    }
+                } else {
                 val visibleTracks = playerViewModel.searchTracks(searchQuery)
                 if (visibleTracks.isEmpty()) {
                     Text(
@@ -315,6 +385,7 @@ fun PlayerScreen(
                             )
                         }
                     }
+                }
                 }
             }
             LibraryTab.Albums -> {
@@ -389,8 +460,7 @@ fun PlayerScreen(
             }
         }
 
-        if (currentTrack != null) {
-            Row(
+        Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenFullPlayer() }
@@ -416,7 +486,6 @@ fun PlayerScreen(
                     Text("Precedent")
                 }
             }
-        }
     }
 }
 
