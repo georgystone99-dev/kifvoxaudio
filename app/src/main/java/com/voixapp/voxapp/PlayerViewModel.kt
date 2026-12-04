@@ -134,6 +134,10 @@ class PlayerViewModel(
         likesPrefs.edit().putStringSet("voxapp_liked_track_ids", liked.map { it.toString() }.toSet()).apply()
     }
 
+    fun setShuffle(enabled: Boolean) {
+        mediaRepository.setShuffle(enabled)
+    }
+
     fun getFavorites(): List<Track> = _tracks.value.filter { _likedTrackIds.value.contains(it.id) }
 
     companion object {

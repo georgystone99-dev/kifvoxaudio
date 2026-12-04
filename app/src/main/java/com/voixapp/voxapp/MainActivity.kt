@@ -62,6 +62,7 @@ import coil.request.ImageRequest
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -342,9 +343,13 @@ fun PlayerScreen(
     var createdAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
     var createdPlaylists by remember { mutableStateOf<List<List<Track>>>(emptyList()) }
     var expandedMenuTrackId by remember { mutableStateOf<Long?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectionMenuExpanded by remember { mutableStateOf(false) }
 
     BackHandler(enabled = searchOpen) { searchOpen = false }
     BackHandler(enabled = selectedTab != LibraryTab.Library) { selectedTab = LibraryTab.Library }
+    BackHandler(enabled = isSelectionMode) { isSelectionMode = false; selectedTrackIds = emptySet() }
 
     Scaffold(
         bottomBar = {
@@ -403,6 +408,24 @@ fun PlayerScreen(
             IconButton(onClick = { searchOpen = !searchOpen }) {
                 Icon(imageVector = Icons.Filled.Search, contentDescription = "Recherche", tint = Color.White)
             }
+            if (isSelectionMode) {
+                Text(text = "${selectedTrackIds.size} selectionne(s)", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                IconButton(onClick = { selectionMenuExpanded = true }) {
+                    Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Selection", tint = Color.White)
+                }
+            }
+        }
+
+        if (isSelectionMode) {
+            DropdownMenu(expanded = selectionMenuExpanded, onDismissRequest = { selectionMenuExpanded = false }) {
+                DropdownMenuItem(onClick = {
+                    val selectedTracks = playerViewModel.tracks.value.filter { selectedTrackIds.contains(it.id) }
+                    if (selectedTracks.isNotEmpty()) playerViewModel.play(selectedTracks.first(), selectedTracks)
+                }, text = { Text("Lire") })
+                DropdownMenuItem(onClick = { currentTrack?.let { createdPlaylists = createdPlaylists + listOf(listOf(it)) } }, text = { Text("Ajouter a la Playlist") })
+                DropdownMenuItem(onClick = { }, text = { Text("Ajouter a l'Album") })
+                DropdownMenuItem(onClick = { }, text = { Text("Supprimer") })
+            }
         }
 
         Row(
@@ -439,6 +462,17 @@ fun PlayerScreen(
 
         when (selectedTab) {
             LibraryTab.Library -> {
+                Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        playerViewModel.setShuffle(true)
+                        val allTracks = playerViewModel.tracks.value
+                        if (allTracks.isNotEmpty()) playerViewModel.play(allTracks.first(), allTracks)
+                    }) {
+                        Icon(imageVector = Icons.Filled.Shuffle, contentDescription = "Lecture aleatoire", tint = Color.White)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Lecture aleatoire", color = Color.White)
+                    }
+                }
                 if (!musicPermissionGranted) {
                     Column(
                         modifier = Modifier
@@ -601,6 +635,7 @@ fun FullPlayerSheet(
     val queue by playerViewModel.queue.collectAsState()
     var positionMs by remember { mutableStateOf(0L) }
     var showQueue by remember { mutableStateOf(false) }
+    var shuffleEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentTrack) {
         positionMs = 0L
@@ -703,6 +738,9 @@ fun FullPlayerSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente", tint = Color.White) }
                     IconButton(onClick = { currentTrack?.let { playerViewModel.toggleLike(it.id) } }) { Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "Ajouter aux Favoris", tint = Color.White) }
+                    IconButton(onClick = { shuffleEnabled = !shuffleEnabled; playerViewModel.setShuffle(shuffleEnabled) }) {
+                        Icon(imageVector = Icons.Filled.Shuffle, contentDescription = "Lecture aleatoire", tint = if (shuffleEnabled) Color(0xFF00E674) else Color.White)
+                    }
                     TextButton(onClick = { playerViewModel.cycleSpeed() }) { Text(text = "Vitesse ${speed}x", color = Color.White) }
                 }
             }

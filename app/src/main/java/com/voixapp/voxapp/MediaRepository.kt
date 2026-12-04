@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 
 class MediaRepository(context: Context) {
 
@@ -105,6 +106,12 @@ class MediaRepository(context: Context) {
             exoPlayer.play()
         }
         playing = autoPlay
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        exoPlayer.setShuffleOrder(
+            if (enabled) ShuffleOrder.DefaultShuffleOrder(System.currentTimeMillis().toInt()) else ShuffleOrder.UnshuffledShuffleOrder(0)
+        )
     }
 
     fun playCurrentTrack() {
