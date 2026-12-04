@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -508,8 +510,9 @@ fun PlayerScreen(
                                     track = track,
                                     isCurrent = track.id == currentTrack?.id,
                                     isLiked = likedTrackIds.contains(track.id),
-                                    onClick = { playerViewModel.play(track, visibleTracks) },
+                                    onClick = { if (isSelectionMode) { if (selectedTrackIds.contains(track.id)) selectedTrackIds = selectedTrackIds - setOf(track.id) else selectedTrackIds = selectedTrackIds + setOf(track.id) } else { playerViewModel.play(track, visibleTracks) } },
                                     onLike = { playerViewModel.toggleLike(track.id) },
+                                    onLongPress = { isSelectionMode = true; selectedTrackIds = selectedTrackIds + setOf(track.id) },
                                 )
                                 IconButton(onClick = { expandedMenuTrackId = track.id }) {
                                     Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Actions", tint = Color.White)
@@ -601,8 +604,9 @@ fun PlayerScreen(
                                 track = track,
                                 isCurrent = track.id == currentTrack?.id,
                                 isLiked = true,
-                                onClick = { playerViewModel.play(track, favorites) },
+                                onClick = { if (isSelectionMode) { if (selectedTrackIds.contains(track.id)) selectedTrackIds = selectedTrackIds - setOf(track.id) else selectedTrackIds = selectedTrackIds + setOf(track.id) } else { playerViewModel.play(track, favorites) } },
                                 onLike = { playerViewModel.toggleLike(track.id) },
+                                onLongPress = { isSelectionMode = true; selectedTrackIds = selectedTrackIds + setOf(track.id) },
                             )
                         }
                     }
@@ -795,6 +799,7 @@ fun MicIndicator(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackListItem(
     track: Track,
@@ -802,11 +807,12 @@ private fun TrackListItem(
     isLiked: Boolean,
     onClick: () -> Unit,
     onLike: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
