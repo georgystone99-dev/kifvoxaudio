@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,12 +43,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
@@ -84,6 +89,7 @@ class MainActivity : ComponentActivity() {
     lateinit var playerViewModel: PlayerViewModel
 
     val voiceListeningState = mutableStateOf(false)
+    val lastHeardUtteranceState = mutableStateOf("")
     val musicPermissionState = mutableStateOf(false)
     var equalizer: Equalizer? = null
 
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 mediaRepository.setDuckingEnabled(listening)
             },
             onCommand = { command -> handleVoiceCommand(command) },
+            onUtterance = { text -> lastHeardUtteranceState.value = text },
         )
         playerViewModel = PlayerViewModel(this.application, mediaRepository)
         playerViewModel.loadTracks(contentResolver = this.contentResolver)
@@ -127,6 +134,7 @@ class MainActivity : ComponentActivity() {
                 onMicClick = { handleVoiceToggle() },
                 musicPermissionGranted = musicPermissionState.value,
                 onRequestMusicPermission = { requestMusicPermission() },
+                lastHeardUtterance = lastHeardUtteranceState.value,
             )
         }
     }
@@ -215,6 +223,7 @@ fun VoxApp(
     onMicClick: () -> Unit,
     musicPermissionGranted: Boolean,
     onRequestMusicPermission: () -> Unit,
+    lastHeardUtterance: String,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
@@ -256,6 +265,9 @@ fun VoxApp(
                     onOpenFullPlayer = { showFullPlayer = true },
                     musicPermissionGranted = musicPermissionGranted,
                     onRequestMusicPermission = onRequestMusicPermission,
+                    voiceListening = voiceListening,
+                    lastHeardUtterance = lastHeardUtterance,
+                    onMicClick = onMicClick,
                 )
                 AppDestination.Equalizer -> EqualizerScreen(
                     levels = equalizerLevels,
@@ -294,6 +306,7 @@ fun VoxApp(
                 FullPlayerSheet(
                     playerViewModel = playerViewModel,
                     voiceListening = voiceListening,
+                    lastHeardUtterance = lastHeardUtterance,
                     onMicClick = onMicClick,
                     onClose = { showFullPlayer = false },
                 )
@@ -309,6 +322,9 @@ fun PlayerScreen(
     onOpenFullPlayer: () -> Unit,
     musicPermissionGranted: Boolean,
     onRequestMusicPermission: () -> Unit,
+    voiceListening: Boolean,
+    lastHeardUtterance: String,
+    onMicClick: () -> Unit,
 ) {
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
@@ -322,11 +338,42 @@ fun PlayerScreen(
     var createdAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
     var createdPlaylists by remember { mutableStateOf<List<List<Track>>>(emptyList()) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
+    Scaffold(
+        bottomBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenFullPlayer() }
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = currentTrack?.title ?: "",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { playerViewModel.playPause() }) {
+                    Text(if (isPlaying) "Pause" else "Lecture", color = Color.White)
+                }
+                TextButton(onClick = { playerViewModel.next() }) {
+                    Text("Suivant", color = Color.White)
+                }
+                TextButton(onClick = { playerViewModel.previous() }) {
+                    Text("Precedent", color = Color.White)
+                }
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(bottom = padding.calculateBottomPadding()),
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -366,12 +413,21 @@ fun PlayerScreen(
                     text = label,
                     color = Color.White,
                     fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontSize = 13.sp,
                     modifier = Modifier
                         .clickable { selectedTab = tab }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
+
+        MicIndicator(
+            voiceListening = voiceListening,
+            lastHeardUtterance = lastHeardUtterance,
+            onMicClick = onMicClick,
+        )
 
         when (selectedTab) {
             LibraryTab.Library -> {
@@ -441,9 +497,10 @@ fun PlayerScreen(
                             Text(
                                 text = album,
                                 style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(text = "${albumTracks.size} titre(s)")
+                            Text(text = "${albumTracks.size} titre(s)", color = Color(0xFFB0B0C0))
                         }
                     }
                 }
@@ -476,14 +533,8 @@ fun PlayerScreen(
             }
             LibraryTab.Playlists -> {
                 val favorites = playerViewModel.getFavorites()
-                Button(onClick = {
-                    val playlist = currentTrack?.let { listOf(it) } ?: emptyList()
-                    createdPlaylists = createdPlaylists + listOf(playlist)
-                }) {
-                    Text("+ Nouvelle playlist")
-                }
                 if (favorites.isEmpty()) {
-                    Text(text = "Aucune playliste pour le moment.", modifier = Modifier.padding(24.dp))
+                    Text(text = "Aucune playliste pour le moment.", modifier = Modifier.padding(24.dp), color = Color(0xFFB0B0C0))
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         items(favorites, key = { it.id }) { track ->
@@ -497,35 +548,16 @@ fun PlayerScreen(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.size(8.dp))
+                Button(onClick = {
+                    val playlist = currentTrack?.let { listOf(it) } ?: emptyList()
+                    createdPlaylists = createdPlaylists + listOf(playlist)
+                }) {
+                    Text("+ Nouvelle playlist")
+                }
             }
         }
-
-        Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenFullPlayer() }
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = currentTrack?.title ?: "",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { playerViewModel.playPause() }) {
-                    Text(if (isPlaying) "Pause" else "Lecture", color = Color.White)
-                }
-                TextButton(onClick = { playerViewModel.next() }) {
-                    Text("Suivant", color = Color.White)
-                }
-                TextButton(onClick = { playerViewModel.previous() }) {
-                    Text("Precedent", color = Color.White)
-                }
-            }
+        }
     }
 }
 
@@ -533,6 +565,7 @@ fun PlayerScreen(
 fun FullPlayerSheet(
     playerViewModel: PlayerViewModel,
     voiceListening: Boolean,
+    lastHeardUtterance: String,
     onMicClick: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -626,7 +659,11 @@ fun FullPlayerSheet(
                     TextButton(onClick = { playerViewModel.next() }) { Text("Suivant", color = Color.White) }
                 }
                 Spacer(modifier = Modifier.size(16.dp))
-                TextButton(onClick = onMicClick) { Text(if (voiceListening) "Micro: FR/EN (Actif)" else "Micro: FR/EN", color = Color.White) }
+                MicIndicator(
+                    voiceListening = voiceListening,
+                    lastHeardUtterance = lastHeardUtterance,
+                    onMicClick = onMicClick,
+                )
                 Spacer(modifier = Modifier.size(24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente") }
@@ -641,6 +678,49 @@ fun FullPlayerSheet(
 }
 
 private fun folderOf(uri: String): String = uri.substringBeforeLast('/', uri)
+
+@Composable
+fun MicIndicator(
+    voiceListening: Boolean,
+    lastHeardUtterance: String,
+    onMicClick: () -> Unit,
+) {
+    var micAlpha by remember { mutableStateOf(0.4f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            micAlpha = 1f
+            delay(350)
+            micAlpha = 0.4f
+            delay(350)
+        }
+    }
+    val micColor = if (voiceListening) Color(0xFF00E676) else Color(0xFFFF5252)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onMicClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "🎤",
+            fontSize = 24.sp,
+            color = micColor.copy(alpha = micAlpha),
+        )
+        Spacer(modifier = Modifier.size(8.dp))
+        Text(
+            text = if (voiceListening) "Micro: FR/EN (Actif)" else "Micro: FR/EN",
+            color = Color.White,
+            fontSize = 14.sp,
+        )
+        Spacer(modifier = Modifier.size(8.dp))
+        Text(
+            text = "Dernier: ${if (lastHeardUtterance.isBlank()) "rien" else lastHeardUtterance}",
+            color = Color(0xFFB0B0C0),
+            fontSize = 12.sp,
+        )
+    }
+}
 
 @Composable
 private fun TrackListItem(

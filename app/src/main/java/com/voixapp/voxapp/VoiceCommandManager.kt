@@ -1,7 +1,9 @@
 package com.voixapp.voxapp
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +15,7 @@ class VoiceCommandManager(
     private val context: Context,
     private val onListeningStateChanged: (Boolean) -> Unit,
     private val onCommand: (VoiceCommand) -> Unit,
+    private val onUtterance: (String) -> Unit,
 ) : RecognitionListener {
 
     enum class VoiceCommand {
@@ -27,9 +30,14 @@ class VoiceCommandManager(
     private var isListening = false
     private var language = "fr-FR"
     private val handler = Handler(Looper.getMainLooper())
+    private var lastUtterance: String = ""
 
     fun start() {
         if (isListening) return
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onListeningStateChanged(false)
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             onListeningStateChanged(false)
             return
@@ -102,6 +110,9 @@ class VoiceCommandManager(
 
     override fun onResults(results: Bundle?) {
         handleResults(results)
+        if (isListening) {
+            start()
+        }
     }
 
     override fun onRmsChanged(rmsdB: Float) {
@@ -120,6 +131,8 @@ class VoiceCommandManager(
     }
 
     private fun handleUtterance(text: String) {
+        lastUtterance = text
+        onUtterance(text)
         val normalized = text.lowercase()
         val command = when {
             normalized.contains("suivant", ignoreCase = true) || normalized.contains("next", ignoreCase = true) -> VoiceCommand.NEXT
