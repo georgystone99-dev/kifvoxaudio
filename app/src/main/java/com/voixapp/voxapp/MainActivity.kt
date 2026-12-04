@@ -48,6 +48,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.layout.ContentScale
@@ -233,13 +235,14 @@ fun VoxApp(
 
     MaterialTheme(
         colorScheme = if (darkTheme) darkColorScheme(
-            background = Color(0xFF121212),
-            surface = Color(0xFF1E1E1E),
-            surfaceVariant = Color(0xFF2A2A2A),
-            primary = Color(0xFFB388FF),
+            background = Color(0xFF12121A),
+            surface = Color(0xFF1E1E2E),
+            surfaceVariant = Color(0xFF2A2A40),
+            primary = Color(0xFF7C3AED),
+            secondary = Color(0xFF06B6D4),
             onBackground = Color(0xFFFFFFFF),
             onSurface = Color(0xFFFFFFFF),
-            onSurfaceVariant = Color(0xFFE0E0E0),
+            onSurfaceVariant = Color(0xFFE6E6FA),
             onPrimary = Color(0xFFFFFFFF),
         ) else lightColorScheme(),
     ) {
@@ -316,6 +319,8 @@ fun PlayerScreen(
     var selectedTab by remember { mutableStateOf(LibraryTab.Library) }
     var searchQuery by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var createdAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
+    var createdPlaylists by remember { mutableStateOf<List<List<Track>>>(emptyList()) }
 
     Column(
         modifier = Modifier
@@ -329,7 +334,7 @@ fun PlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onMenuToggle) {
-                Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Menu")
+                Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Menu", tint = Color.White)
             }
             Spacer(modifier = Modifier.weight(1f))
             if (searchOpen) {
@@ -341,7 +346,30 @@ fun PlayerScreen(
                 )
             }
             IconButton(onClick = { searchOpen = !searchOpen }) {
-                Icon(imageVector = Icons.Filled.Search, contentDescription = "Recherche")
+                Icon(imageVector = Icons.Filled.Search, contentDescription = "Recherche", tint = Color.White)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            listOf(
+                LibraryTab.Library to "Bibliotheque",
+                LibraryTab.Albums to "Albums",
+                LibraryTab.Folders to "Dossiers",
+                LibraryTab.Playlists to "Playlists",
+            ).forEach { (tab, label) ->
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                        .clickable { selectedTab = tab }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
         }
 
@@ -372,6 +400,7 @@ fun PlayerScreen(
                     Text(
                         text = "Aucune musique trouvée.",
                         modifier = Modifier.padding(24.dp),
+                        color = Color.White,
                     )
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -396,7 +425,12 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .padding(16.dp),
                 ) {
-                    groupedAlbums.entries.sortedBy { it.key }.forEach { (album, albumTracks) ->
+                    val albums = (createdAlbums + groupedAlbums.keys.toList()).distinct().sortedBy { it }
+                    Button(onClick = { createdAlbums = createdAlbums + listOf("Album ${albums.size + 1}") }) {
+                        Text("+ Creer un album")
+                    }
+                    albums.forEach { album ->
+                        val albumTracks = tracks.filter { it.album == album }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -442,6 +476,12 @@ fun PlayerScreen(
             }
             LibraryTab.Playlists -> {
                 val favorites = playerViewModel.getFavorites()
+                Button(onClick = {
+                    val playlist = currentTrack?.let { listOf(it) } ?: emptyList()
+                    createdPlaylists = createdPlaylists + listOf(playlist)
+                }) {
+                    Text("+ Nouvelle playlist")
+                }
                 if (favorites.isEmpty()) {
                     Text(text = "Aucune playliste pour le moment.", modifier = Modifier.padding(24.dp))
                 } else {
@@ -468,22 +508,22 @@ fun PlayerScreen(
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = currentTrack?.artist ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = currentTrack?.title ?: "",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 TextButton(onClick = { playerViewModel.playPause() }) {
-                    Text(if (isPlaying) "Pause" else "Lecture")
+                    Text(if (isPlaying) "Pause" else "Lecture", color = Color.White)
                 }
                 TextButton(onClick = { playerViewModel.next() }) {
-                    Text("Suivant")
+                    Text("Suivant", color = Color.White)
                 }
                 TextButton(onClick = { playerViewModel.previous() }) {
-                    Text("Precedent")
+                    Text("Precedent", color = Color.White)
                 }
             }
     }
@@ -527,7 +567,7 @@ fun FullPlayerSheet(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(text = "Aucune musique trouv\u00e9e.", style = MaterialTheme.typography.bodyLarge)
+                Text(text = "Aucune musique trouv\u00e9e.", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                 Spacer(modifier = Modifier.size(16.dp))
                 TextButton(onClick = onClose) { Text("Fermer") }
             }
@@ -542,8 +582,8 @@ fun FullPlayerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = track.title, style = MaterialTheme.typography.bodyLarge)
-                            Text(text = track.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = track.title, style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                            Text(text = track.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White)
                         }
                         if (track.id == currentTrack?.id) {
                             Text(text = "En cours", style = MaterialTheme.typography.labelMedium)
@@ -567,8 +607,8 @@ fun FullPlayerSheet(
                     modifier = Modifier.size(280.dp).clip(RoundedCornerShape(16.dp)),
                 )
                 Spacer(modifier = Modifier.size(16.dp))
-                Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleLarge)
-                Text(text = currentTrack?.artist ?: "", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = currentTrack?.title ?: "", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(text = currentTrack?.artist ?: "", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                 Spacer(modifier = Modifier.size(16.dp))
                 Slider(
                     value = progress,
@@ -581,17 +621,17 @@ fun FullPlayerSheet(
                 )
                 Spacer(modifier = Modifier.size(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { playerViewModel.previous() }) { Text("Precedent") }
-                    TextButton(onClick = { playerViewModel.playPause() }) { Text(if (isPlaying) "Pause" else "Lecture") }
-                    TextButton(onClick = { playerViewModel.next() }) { Text("Suivant") }
+                    TextButton(onClick = { playerViewModel.previous() }) { Text("Precedent", color = Color.White) }
+                    TextButton(onClick = { playerViewModel.playPause() }) { Text(if (isPlaying) "Pause" else "Lecture", color = Color.White) }
+                    TextButton(onClick = { playerViewModel.next() }) { Text("Suivant", color = Color.White) }
                 }
                 Spacer(modifier = Modifier.size(16.dp))
-                TextButton(onClick = onMicClick) { Text(if (voiceListening) "Micro: FR/EN (Actif)" else "Micro: FR/EN") }
+                TextButton(onClick = onMicClick) { Text(if (voiceListening) "Micro: FR/EN (Actif)" else "Micro: FR/EN", color = Color.White) }
                 Spacer(modifier = Modifier.size(24.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showQueue = !showQueue }) { Icon(imageVector = Icons.Filled.List, contentDescription = "File d'attente") }
                     IconButton(onClick = { currentTrack?.let { playerViewModel.toggleLike(it.id) } }) { Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "Ajouter aux Favoris") }
-                    TextButton(onClick = { playerViewModel.cycleSpeed() }) { Text(text = "Vitesse ${speed}x") }
+                    TextButton(onClick = { playerViewModel.cycleSpeed() }) { Text(text = "Vitesse ${speed}x", color = Color.White) }
                 }
             }
         }
@@ -629,11 +669,11 @@ private fun TrackListItem(
         }
         Spacer(modifier = Modifier.size(12.dp))
         Column {
-            Text(text = track.title, style = MaterialTheme.typography.bodyLarge)
+            Text(text = track.title, style = MaterialTheme.typography.bodyLarge, color = Color.White)
             Text(
                 text = track.artist,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color.White,
             )
         }
         Spacer(modifier = Modifier.weight(1f))

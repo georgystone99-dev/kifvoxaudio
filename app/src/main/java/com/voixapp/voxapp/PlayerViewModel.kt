@@ -40,9 +40,9 @@ class PlayerViewModel(
         val loaded = mediaRepository.loadTracks(contentResolver)
         _tracks.value = loaded
         if (_currentTrack.value == null && loaded.isNotEmpty()) {
-            mediaRepository.play(loaded.first())
+            mediaRepository.play(loaded.first(), false)
             _currentTrack.value = loaded.first()
-            _isPlaying.value = true
+            _isPlaying.value = false
         }
     }
 

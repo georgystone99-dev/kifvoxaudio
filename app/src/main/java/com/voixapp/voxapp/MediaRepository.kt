@@ -96,13 +96,15 @@ class MediaRepository(context: Context) {
 
     fun getCurrentTrack(): Track? = tracks.getOrNull(currentIndex)
 
-    fun play(track: Track) {
+    fun play(track: Track, autoPlay: Boolean = true) {
         val index = tracks.indexOf(track).takeIf { it >= 0 } ?: 0
         currentIndex = index
         exoPlayer.setMediaItem(MediaItem.fromUri(track.uri), true)
         exoPlayer.prepare()
-        exoPlayer.play()
-        playing = true
+        if (autoPlay) {
+            exoPlayer.play()
+        }
+        playing = autoPlay
     }
 
     fun playCurrentTrack() {
