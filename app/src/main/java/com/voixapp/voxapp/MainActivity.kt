@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -73,8 +74,6 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -85,10 +84,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.ThumbUp as OutlinedThumbUp
 
 private val VoxBackground = Color(0xFF0B0718)
 private val VoxDeepPurple = Color(0xFF140B29)
@@ -127,6 +128,16 @@ class MainActivity : ComponentActivity() {
 
     private val musicPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         musicPermissionState.value = granted
+        requestVoicePermission()
+    }
+
+    private val voicePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            lastHeardUtteranceState.value = "Micro autorisé"
+            startVoiceListening()
+        } else {
+            lastHeardUtteranceState.value = "Permission micro refusée"
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -156,6 +167,9 @@ class MainActivity : ComponentActivity() {
             if (!musicPermissionState.value) {
                 musicPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
+        }
+        if (musicPermissionState.value) {
+            requestVoicePermission()
         }
         setContent {
             VoxApp(
@@ -220,7 +234,20 @@ class MainActivity : ComponentActivity() {
         if (trialManager.isTrialExpired()) {
             return
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            lastHeardUtteranceState.value = "Autorisation du micro requise"
+            voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         voiceCommandManager.start()
+    }
+
+    private fun requestVoicePermission() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoiceListening()
+        } else {
+            voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     fun stopVoiceListening() {
@@ -410,6 +437,7 @@ fun PlayerScreen(
                                 Text(
                                     text = track.title,
                                     style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -478,7 +506,7 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                        Text("Kif", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                        Text("Kif", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         Text("Vox", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = VoxOrange)
                     }
                     Text("VOTRE MUSIQUE, VOTRE VOIX", fontSize = 8.sp, color = VoxMuted, letterSpacing = 1.4.sp)
@@ -512,7 +540,8 @@ fun PlayerScreen(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    label = { Text("Rechercher un titre, un artiste…") },
+                    label = { Text("Rechercher un titre, un artiste…", color = Color.White) },
+                    textStyle = TextStyle(color = Color.White),
                     singleLine = true,
                     shape = RoundedCornerShape(22.dp),
                 )
@@ -563,7 +592,7 @@ fun PlayerScreen(
                 ) {
                     Icon(Icons.Filled.LibraryMusic, null, modifier = Modifier.size(56.dp), tint = VoxOrange)
                     Spacer(Modifier.size(16.dp))
-                    Text("Votre musique vous attend", style = MaterialTheme.typography.titleLarge)
+                    Text("Votre musique vous attend", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Text(
                         "Autorisez l'accès à vos fichiers audio pour afficher votre bibliothèque.",
                         color = VoxMuted,
@@ -845,7 +874,7 @@ fun FullPlayerSheet(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(if (showQueue) "File d'attente" else "Lecture en cours", fontWeight = FontWeight.SemiBold)
+                    Text(if (showQueue) "File d'attente" else "Lecture en cours", fontWeight = FontWeight.SemiBold, color = Color.White)
                     Box(
                         Modifier.padding(top = 6.dp).width(92.dp).height(3.dp).clip(RoundedCornerShape(4.dp))
                             .background(Brush.horizontalGradient(listOf(VoxOrange, VoxOrangeLight))),
@@ -902,6 +931,7 @@ fun FullPlayerSheet(
                                 currentTrack!!.title,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -912,7 +942,7 @@ fun FullPlayerSheet(
                             modifier = Modifier.size(52.dp),
                         ) {
                             Icon(
-                                if (likedTrackIds.contains(currentTrack!!.id)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                if (likedTrackIds.contains(currentTrack!!.id)) Icons.Filled.ThumbUp else Icons.Outlined.OutlinedThumbUp,
                                 contentDescription = "Ajouter aux favoris",
                                 tint = if (likedTrackIds.contains(currentTrack!!.id)) VoxOrangeLight else Color.White,
                                 modifier = Modifier.size(28.dp),
@@ -969,7 +999,7 @@ fun FullPlayerSheet(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6D24A5)),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text("${speed}x", style = MaterialTheme.typography.labelLarge)
+                                Text("${speed}x", style = MaterialTheme.typography.labelLarge, color = Color.White)
                             }
                         }
                     }
@@ -988,7 +1018,7 @@ fun FullPlayerSheet(
                             Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = VoxOrangeLight)
                                 Spacer(Modifier.size(8.dp))
-                                Text("File d'attente")
+                                Text("File d'attente", color = Color.White)
                             }
                         }
                         Surface(
@@ -1064,19 +1094,21 @@ fun MicIndicator(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.size(8.dp))
-                Text(
-                    text = if (voiceListening) "Commandes vocales actives" else "Commandes vocales • FR / EN",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (lastHeardUtterance.isBlank()) "Dire une commande" else lastHeardUtterance,
-                    color = VoxMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (voiceListening) "Commandes vocales actives" else "Commandes vocales • FR / EN",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (lastHeardUtterance.isBlank()) "Dire une commande" else lastHeardUtterance,
+                        color = VoxMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -1122,7 +1154,7 @@ private fun TrackListItem(
         }
         IconButton(onClick = onLike, modifier = Modifier.size(40.dp)) {
             Icon(
-                if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.OutlinedThumbUp,
                 contentDescription = if (isLiked) "Retirer des favoris" else "Ajouter aux favoris",
                 tint = if (isLiked) VoxOrangeLight else VoxMuted,
                 modifier = Modifier.size(20.dp),
@@ -1201,7 +1233,7 @@ private fun CategoryTile(
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
             Spacer(Modifier.size(5.dp))
-            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White, maxLines = 1)
         }
     }
 }
@@ -1225,6 +1257,7 @@ private fun SectionHeading(
             modifier = Modifier.weight(1f).padding(start = 10.dp),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
+            color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1246,7 +1279,7 @@ private fun DiscoveryCard(track: Track, onClick: () -> Unit) {
     ) {
         TrackArtwork(track, Modifier.fillMaxWidth().height(154.dp))
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.title, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, color = VoxMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
     }
@@ -1274,7 +1307,7 @@ private fun CollectionRow(
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = VoxMuted, style = MaterialTheme.typography.bodySmall)
         }
         if (highlighted) Icon(Icons.Filled.PlayArrow, "En cours", tint = VoxOrangeLight)

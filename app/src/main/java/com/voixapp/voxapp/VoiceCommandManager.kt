@@ -7,9 +7,11 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import java.util.Locale
 
 class VoiceCommandManager(
     private val context: Context,
@@ -27,18 +29,30 @@ class VoiceCommandManager(
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var isListening = false
+    private var listeningRequested = false
+    private var recognitionActive = false
+    private var commandHandledForUtterance = false
     private var language = "fr-FR"
     private val handler = Handler(Looper.getMainLooper())
-    private var lastUtterance: String = ""
+    private val restartListeningRunnable = Runnable { startListening() }
 
     fun start() {
-        if (isListening) return
+        if (listeningRequested) return
+        listeningRequested = true
+        startListening()
+    }
+
+    private fun startListening() {
+        if (!listeningRequested || recognitionActive) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            listeningRequested = false
+            onUtterance("Permission micro requise")
             onListeningStateChanged(false)
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            listeningRequested = false
+            onUtterance("Reconnaissance vocale indisponible")
             onListeningStateChanged(false)
             return
         }
@@ -52,25 +66,38 @@ class VoiceCommandManager(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         }
-        recognizer.startListening(intent)
-        isListening = true
-        onListeningStateChanged(true)
+        commandHandledForUtterance = false
+        try {
+            recognizer.startListening(intent)
+            recognitionActive = true
+            onListeningStateChanged(true)
+        } catch (error: IllegalStateException) {
+            recognitionActive = false
+            Log.w(TAG, "Speech recognizer could not start; retrying", error)
+            onUtterance("Erreur de reconnaissance : ${error.message ?: "micro occupé"}")
+            scheduleRestart()
+        }
     }
 
     fun stop() {
-        isListening = false
+        listeningRequested = false
+        recognitionActive = false
+        handler.removeCallbacks(restartListeningRunnable)
         try {
-            speechRecognizer?.stopListening()
-        } catch (e: Exception) {
+            speechRecognizer?.cancel()
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Speech recognizer could not be cancelled", error)
         }
         onListeningStateChanged(false)
+        onUtterance("Écoute arrêtée")
     }
 
     fun destroy() {
         stop()
         try {
             speechRecognizer?.destroy()
-        } catch (e: Exception) {
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Speech recognizer could not be destroyed", error)
         }
         speechRecognizer = null
     }
@@ -80,6 +107,7 @@ class VoiceCommandManager(
     }
 
     override fun onBeginningOfSpeech() {
+        commandHandledForUtterance = false
     }
 
     override fun onBufferReceived(buffer: ByteArray?) {
@@ -89,19 +117,23 @@ class VoiceCommandManager(
     }
 
     override fun onError(error: Int) {
-        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-            handler.postDelayed({
-                if (isListening) {
-                    start()
-                }
-            }, 300)
+        if (!listeningRequested) return
+        recognitionActive = false
+        val description = when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH -> "aucun résultat"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "délai dépassé"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "micro occupé"
+            else -> "erreur de reconnaissance"
         }
+        onUtterance("Erreur vocale $error : $description")
+        scheduleRestart()
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
+        if (!listeningRequested) return
         handlePartialResults(partialResults)
     }
 
@@ -109,10 +141,10 @@ class VoiceCommandManager(
     }
 
     override fun onResults(results: Bundle?) {
+        if (!listeningRequested) return
         handleResults(results)
-        if (isListening) {
-            start()
-        }
+        recognitionActive = false
+        scheduleRestart()
     }
 
     override fun onRmsChanged(rmsdB: Float) {
@@ -131,22 +163,32 @@ class VoiceCommandManager(
     }
 
     private fun handleUtterance(text: String) {
-        lastUtterance = text
         onUtterance(text)
-        val normalized = text.lowercase()
+        val normalized = text.lowercase(Locale.ROOT)
         val command = when {
-            normalized.contains("suivant", ignoreCase = true) || normalized.contains("next", ignoreCase = true) -> VoiceCommand.NEXT
-            normalized.contains("précédent", ignoreCase = true) ||
-                normalized.contains("precedent", ignoreCase = true) ||
-                normalized.contains("previous", ignoreCase = true) -> VoiceCommand.PREVIOUS
-            normalized.contains("pause", ignoreCase = true) -> VoiceCommand.PAUSE
-            normalized.contains("stop", ignoreCase = true) ||
-                normalized.contains("arrête", ignoreCase = true) ||
-                normalized.contains("arrete", ignoreCase = true) -> VoiceCommand.STOP
-            normalized.contains("lecture", ignoreCase = true) || normalized.contains("play", ignoreCase = true) -> VoiceCommand.PLAY
+            normalized.contains("suivant") || normalized.contains("next") -> VoiceCommand.NEXT
+            normalized.contains("précédent") ||
+                normalized.contains("precedent") ||
+                normalized.contains("previous") -> VoiceCommand.PREVIOUS
+            normalized.contains("pause") -> VoiceCommand.PAUSE
+            normalized.contains("stop") ||
+                normalized.contains("arrête") ||
+                normalized.contains("arrete") -> VoiceCommand.STOP
+            normalized.contains("lecture") || normalized.contains("play") -> VoiceCommand.PLAY
             else -> return
         }
-        stop()
+        if (commandHandledForUtterance) return
+        commandHandledForUtterance = true
         onCommand(command)
+    }
+
+    private fun scheduleRestart() {
+        handler.removeCallbacks(restartListeningRunnable)
+        handler.postDelayed(restartListeningRunnable, RESTART_DELAY_MS)
+    }
+
+    companion object {
+        private const val TAG = "VoiceCommandManager"
+        private const val RESTART_DELAY_MS = 300L
     }
 }
