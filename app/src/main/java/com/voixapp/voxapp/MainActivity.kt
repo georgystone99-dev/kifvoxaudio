@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun handleStopPlayback() {
-        playerViewModel.stop()
+        playerViewModel.pause()
     }
 
     fun handleTrackSelect(track: Track) {
@@ -221,10 +221,10 @@ class MainActivity : ComponentActivity() {
         }
         when (command) {
             VoiceCommandManager.VoiceCommand.PLAY -> {
-                playerViewModel.currentTrack.value?.let { playerViewModel.play(it) }
+                playerViewModel.resume()
             }
             VoiceCommandManager.VoiceCommand.PAUSE -> playerViewModel.pause()
-            VoiceCommandManager.VoiceCommand.STOP -> playerViewModel.stop()
+            VoiceCommandManager.VoiceCommand.STOP -> playerViewModel.pause()
             VoiceCommandManager.VoiceCommand.NEXT -> playerViewModel.next()
             VoiceCommandManager.VoiceCommand.PREVIOUS -> playerViewModel.previous()
         }
@@ -548,8 +548,8 @@ fun PlayerScreen(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
                     Triple(LibraryTab.Library, "Bibliothèque", Icons.Filled.LibraryMusic),
@@ -558,6 +558,7 @@ fun PlayerScreen(
                     Triple(LibraryTab.Playlists, "Playlists", Icons.AutoMirrored.Filled.QueueMusic),
                 ).forEach { (tab, label, icon) ->
                     CategoryTile(
+                        modifier = Modifier.weight(1f),
                         label = label,
                         icon = icon,
                         selected = selectedTab == tab,
@@ -869,7 +870,7 @@ fun FullPlayerSheet(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer") }
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer", tint = Color.White) }
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1215,25 +1216,34 @@ private fun TrackArtwork(
 
 @Composable
 private fun CategoryTile(
+    modifier: Modifier,
     label: String,
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.padding(start = 4.dp).size(width = 108.dp, height = 94.dp).clickable(onClick = onClick),
+        modifier = modifier.height(94.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = if (selected) VoxOrange else VoxCard),
         elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 8.dp else 2.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(10.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
             Spacer(Modifier.size(5.dp))
-            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Color.White, maxLines = 1)
+            Text(
+                label,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
         }
     }
 }

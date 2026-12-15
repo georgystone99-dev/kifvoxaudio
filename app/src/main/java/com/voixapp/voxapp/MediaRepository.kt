@@ -119,6 +119,11 @@ class MediaRepository(context: Context) {
         play(track)
     }
 
+    fun resume() {
+        exoPlayer.play()
+        playing = true
+    }
+
     fun togglePlayPause() {
         if (playing) {
             exoPlayer.pause()
@@ -145,8 +150,13 @@ class MediaRepository(context: Context) {
 
     fun previous() {
         if (tracks.isEmpty()) return
-        if (currentIndex > 0) currentIndex = currentIndex - 1
-        play(tracks[currentIndex])
+        if (exoPlayer.hasPreviousMediaItem()) {
+            exoPlayer.seekToPreviousMediaItem()
+            currentIndex = exoPlayer.currentMediaItemIndex
+        } else if (currentIndex > 0) {
+            currentIndex -= 1
+            play(tracks[currentIndex])
+        }
     }
 
     fun isPlaying(): Boolean = playing

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,7 +35,15 @@ class VoiceCommandManager(
     private var commandHandledForUtterance = false
     private var language = "fr-FR"
     private val handler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(AudioManager::class.java)
     private val restartListeningRunnable = Runnable { startListening() }
+    private var systemStreamMutedByUs = false
+    private val restoreSystemVolumeRunnable = Runnable {
+        if (systemStreamMutedByUs) {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+            systemStreamMutedByUs = false
+        }
+    }
 
     fun start() {
         if (listeningRequested) return
@@ -68,10 +77,12 @@ class VoiceCommandManager(
         }
         commandHandledForUtterance = false
         try {
+            muteSystemSoundDuringStart()
             recognizer.startListening(intent)
             recognitionActive = true
             onListeningStateChanged(true)
         } catch (error: IllegalStateException) {
+            restoreSystemVolumeRunnable.run()
             recognitionActive = false
             Log.w(TAG, "Speech recognizer could not start; retrying", error)
             onUtterance("Erreur de reconnaissance : ${error.message ?: "micro occupé"}")
@@ -83,6 +94,8 @@ class VoiceCommandManager(
         listeningRequested = false
         recognitionActive = false
         handler.removeCallbacks(restartListeningRunnable)
+        handler.removeCallbacks(restoreSystemVolumeRunnable)
+        restoreSystemVolumeRunnable.run()
         try {
             speechRecognizer?.cancel()
         } catch (error: IllegalStateException) {
@@ -119,9 +132,12 @@ class VoiceCommandManager(
     override fun onError(error: Int) {
         if (!listeningRequested) return
         recognitionActive = false
+        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            onUtterance("En écoute... (FR / EN)")
+            scheduleRestart()
+            return
+        }
         val description = when (error) {
-            SpeechRecognizer.ERROR_NO_MATCH -> "aucun résultat"
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "délai dépassé"
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "micro occupé"
             else -> "erreur de reconnaissance"
         }
@@ -169,7 +185,11 @@ class VoiceCommandManager(
             normalized.contains("suivant") || normalized.contains("next") -> VoiceCommand.NEXT
             normalized.contains("précédent") ||
                 normalized.contains("precedent") ||
-                normalized.contains("previous") -> VoiceCommand.PREVIOUS
+                normalized.contains("précédente") ||
+                normalized.contains("precedente") ||
+                normalized.contains("retour") ||
+                normalized.contains("previous") ||
+                normalized.contains("back") -> VoiceCommand.PREVIOUS
             normalized.contains("pause") -> VoiceCommand.PAUSE
             normalized.contains("stop") ||
                 normalized.contains("arrête") ||
@@ -187,8 +207,20 @@ class VoiceCommandManager(
         handler.postDelayed(restartListeningRunnable, RESTART_DELAY_MS)
     }
 
+    private fun muteSystemSoundDuringStart() {
+        handler.removeCallbacks(restoreSystemVolumeRunnable)
+        if (!systemStreamMutedByUs && !audioManager.isStreamMute(AudioManager.STREAM_SYSTEM)) {
+            audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            systemStreamMutedByUs = true
+        }
+        if (systemStreamMutedByUs) {
+            handler.postDelayed(restoreSystemVolumeRunnable, SYSTEM_MUTE_DURATION_MS)
+        }
+    }
+
     companion object {
         private const val TAG = "VoiceCommandManager"
-        private const val RESTART_DELAY_MS = 300L
+        private const val RESTART_DELAY_MS = 150L
+        private const val SYSTEM_MUTE_DURATION_MS = 350L
     }
 }

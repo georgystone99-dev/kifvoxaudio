@@ -93,7 +93,13 @@ class PlayerViewModel(
         if (_isPlaying.value) {
             pause()
         } else {
-            _currentTrack.value?.let { mediaRepository.play(it) }
+            resume()
+        }
+    }
+
+    fun resume() {
+        if (_currentTrack.value != null) {
+            mediaRepository.resume()
             _isPlaying.value = true
         }
     }
