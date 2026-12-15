@@ -3,6 +3,7 @@ package com.voixapp.voxapp
 import android.media.audiofx.Equalizer
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Bundle
 import android.os.Build
 import android.speech.SpeechRecognizer
@@ -28,11 +29,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -40,6 +43,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -58,6 +63,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -87,9 +94,11 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.ThumbUp as OutlinedThumbUp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import coil.compose.AsyncImage
 
 private val VoxBackground = Color(0xFF0B0718)
 private val VoxDeepPurple = Color(0xFF140B29)
@@ -128,6 +137,9 @@ class MainActivity : ComponentActivity() {
 
     private val musicPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         musicPermissionState.value = granted
+        if (granted && ::playerViewModel.isInitialized) {
+            playerViewModel.loadTracks(contentResolver)
+        }
         requestVoicePermission()
     }
 
@@ -142,6 +154,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startService(Intent(this, PlaybackService::class.java))
         mediaRepository = MediaRepository(this)
         trialManager = TrialManager(this)
         trialManager.startTrial()
@@ -302,6 +315,7 @@ fun VoxApp(
     var language by remember { mutableStateOf("fr-FR") }
 
     BackHandler(enabled = showFullPlayer) { showFullPlayer = false }
+    BackHandler(enabled = destination != AppDestination.Player) { destination = AppDestination.Player }
 
     MaterialTheme(
         colorScheme = if (darkTheme) darkColorScheme(
@@ -338,11 +352,22 @@ fun VoxApp(
                 )
                 AppDestination.Equalizer -> EqualizerScreen(
                     levels = equalizerLevels,
-                    onBandLevelChange = onBandLevelChange,
+                    onBandLevelChange = { band, level ->
+                        equalizerLevels = equalizerLevels.toMutableList().also { it[band] = level }
+                        onBandLevelChange(band, level)
+                    },
+                    onPreset = { preset ->
+                        equalizerLevels = preset
+                        preset.forEachIndexed(onBandLevelChange)
+                    },
                 )
                 AppDestination.CarMode -> CarModeScreen(
                     isCarMode = isCarMode,
+                    isPlaying = isPlaying,
                     onToggleCarMode = { isCarMode = !isCarMode },
+                    onPrevious = { playerViewModel.previous() },
+                    onPlayPause = { playerViewModel.playPause() },
+                    onNext = { playerViewModel.next() },
                 )
                 AppDestination.Themes -> ThemesScreen(
                     darkTheme = darkTheme,
@@ -350,7 +375,10 @@ fun VoxApp(
                 )
                 AppDestination.Timer -> TimerScreen(
                     minutes = sleepTimerMinutes,
-                    onSetMinutes = { sleepTimerMinutes = it },
+                    onSetMinutes = {
+                        sleepTimerMinutes = it
+                        playerViewModel.setSleepTimer(it)
+                    },
                 )
                 AppDestination.Settings -> SettingsScreen(
                     trialExpired = trialManager.isTrialExpired(),
@@ -360,7 +388,10 @@ fun VoxApp(
                         trialManager.unlockWithOfflineCode(code).also { ok -> if (ok) unlocked = true }
                     },
                     language = language,
-                    onLanguageChange = onLanguageChange,
+                    onLanguageChange = {
+                        language = it
+                        onLanguageChange(it)
+                    },
                 )
             }
             VoxMenu(
@@ -380,8 +411,10 @@ fun VoxApp(
             }
         }
     }
+
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     playerViewModel: PlayerViewModel,
@@ -393,23 +426,71 @@ fun PlayerScreen(
     lastHeardUtterance: String,
     onMicClick: () -> Unit,
 ) {
+    val context = LocalContext.current
     val tracks by playerViewModel.tracks.collectAsState()
     val currentTrack by playerViewModel.currentTrack.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
     val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
+    val playlists by playerViewModel.playlists.collectAsState()
+    val queue by playerViewModel.queue.collectAsState()
 
     var selectedTab by remember { mutableStateOf(LibraryTab.Library) }
     var searchQuery by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
-    var createdAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
-    var createdPlaylists by remember { mutableStateOf<List<List<Track>>>(emptyList()) }
     var expandedMenuTrackId by remember { mutableStateOf<Long?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var selectionMenuExpanded by remember { mutableStateOf(false) }
+    var detailName by remember { mutableStateOf<String?>(null) }
+    var detailTab by remember { mutableStateOf<LibraryTab?>(null) }
+    var queueSheetOpen by remember { mutableStateOf(false) }
+    var editTrack by remember { mutableStateOf<Track?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editArtist by remember { mutableStateOf("") }
+    var artworkKey by remember { mutableStateOf<String?>(null) }
+    var artworkVersion by remember { mutableStateOf(0) }
+    var artworkError by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var playlistTracksToAdd by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var playlistPickerOpen by remember { mutableStateOf(false) }
+    var createPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var playlistCreationError by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val key = artworkKey
+        if (uri != null && key != null) {
+            try {
+                ArtworkStore.save(context, key, uri)
+                artworkVersion++
+                artworkError = null
+            } catch (error: Exception) {
+                artworkError = error.message ?: "Impossible d'enregistrer cette illustration."
+            }
+        }
+        artworkKey = null
+    }
+
+    fun chooseArtwork(key: String) {
+        artworkKey = key
+        imagePicker.launch("image/*")
+    }
+
+    fun openTrackEditor(track: Track) {
+        editTrack = track
+        editTitle = track.title
+        editArtist = track.artist
+    }
 
     BackHandler(enabled = searchOpen) { searchOpen = false }
-    BackHandler(enabled = selectedTab != LibraryTab.Library) { selectedTab = LibraryTab.Library }
+    BackHandler(enabled = detailName != null || selectedTab != LibraryTab.Library) {
+        if (detailName != null) {
+            detailName = null
+            detailTab = null
+        } else {
+            selectedTab = LibraryTab.Library
+        }
+    }
     BackHandler(enabled = isSelectionMode) { isSelectionMode = false; selectedTrackIds = emptySet() }
 
     Scaffold(
@@ -429,7 +510,7 @@ fun PlayerScreen(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TrackArtwork(track, Modifier.size(54.dp))
+                            TrackArtwork(track, Modifier.size(54.dp), artworkVersion = artworkVersion)
                             Spacer(Modifier.size(12.dp))
                             Column(
                                 modifier = Modifier.weight(1f).clickable { onOpenFullPlayer() },
@@ -451,6 +532,9 @@ fun PlayerScreen(
                             }
                             IconButton(onClick = { playerViewModel.previous() }) {
                                 Icon(Icons.Filled.SkipPrevious, "Précédent")
+                            }
+                            IconButton(onClick = { queueSheetOpen = true }) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, "File d'attente", tint = VoxOrangeLight)
                             }
                             IconButton(onClick = { playerViewModel.playPause() }) {
                                 Icon(
@@ -562,7 +646,11 @@ fun PlayerScreen(
                         label = label,
                         icon = icon,
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            selectedTab = tab
+                            detailName = null
+                            detailTab = null
+                        },
                     )
                 }
             }
@@ -617,15 +705,13 @@ fun PlayerScreen(
                             item {
                                 SectionHeading(
                                     title = "À découvrir dans votre bibliothèque",
-                                    action = "Tout voir",
-                                    onAction = { },
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     visibleTracks.take(8).forEach { track ->
-                                        DiscoveryCard(track) { playerViewModel.play(track, visibleTracks) }
+                                        DiscoveryCard(track, artworkVersion) { playerViewModel.play(track, visibleTracks) }
                                     }
                                 }
                                 SectionHeading(
@@ -661,6 +747,7 @@ fun PlayerScreen(
                                 items(visibleTracks, key = { it.id }) { track ->
                                     TrackListItem(
                                         track = track,
+                                        artworkVersion = artworkVersion,
                                         isCurrent = track.id == currentTrack?.id,
                                         isLiked = likedTrackIds.contains(track.id),
                                         selected = selectedTrackIds.contains(track.id),
@@ -683,114 +770,194 @@ fun PlayerScreen(
                                         onMore = { expandedMenuTrackId = track.id },
                                     )
                                     if (expandedMenuTrackId == track.id) {
-                                        DropdownMenu(
-                                            expanded = true,
-                                            onDismissRequest = { expandedMenuTrackId = null },
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Lire ensuite") },
-                                                onClick = { playerViewModel.play(track, visibleTracks); expandedMenuTrackId = null },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Ajouter à la file d'attente") },
-                                                onClick = {
-                                                    playerViewModel.play(
-                                                        track,
-                                                        listOf(track) + playerViewModel.getQueue().filter { it.id != track.id },
-                                                    )
-                                                    expandedMenuTrackId = null
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Ajouter à une playlist") },
-                                                onClick = {
-                                                    currentTrack?.let { createdPlaylists = createdPlaylists + listOf(listOf(it)) }
-                                                    expandedMenuTrackId = null
-                                                },
-                                            )
-                                            DropdownMenuItem(text = { Text("Étiquette") }, onClick = { expandedMenuTrackId = null })
-                                            DropdownMenuItem(text = { Text("Supprimer") }, onClick = { expandedMenuTrackId = null })
-                                        }
+                                        TrackContextMenu(
+                                            onDismiss = { expandedMenuTrackId = null },
+                                            onPlayNext = { playerViewModel.playNext(track) },
+                                            onQueue = { playerViewModel.addToQueue(track) },
+                                            onPlaylist = { playlistTracksToAdd = listOf(track); playlistPickerOpen = true },
+                                            onTag = { openTrackEditor(track) },
+                                            onDelete = { pendingDeleteTracks = listOf(track) },
+                                        )
                                     }
                                 }
                             }
                         }
                         LibraryTab.Albums -> {
-                            item {
-                                SectionHeading("Albums", "${tracks.groupBy { it.album }.size} albums")
-                                Button(
-                                    onClick = { createdAlbums = createdAlbums + listOf("Album ${createdAlbums.size + 1}") },
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = VoxOrange),
-                                ) { Text("+ Créer un album") }
-                            }
                             val groupedAlbums = tracks.groupBy { it.album }
-                            val albums = (createdAlbums + groupedAlbums.keys.toList()).distinct().sortedBy { it }
-                            items(albums) { album ->
-                                val albumTracks = tracks.filter { it.album == album }
-                                CollectionRow(
-                                    title = album,
-                                    subtitle = "${albumTracks.size} titre(s)",
-                                    icon = Icons.Filled.Album,
-                                    onClick = { albumTracks.firstOrNull()?.let { playerViewModel.play(it, albumTracks) } },
-                                )
+                            val album = detailName.takeIf { detailTab == LibraryTab.Albums }
+                            if (album != null) {
+                                val albumTracks = groupedAlbums[album].orEmpty()
+                                item {
+                                    DetailHeader(
+                                        title = album,
+                                        subtitle = "${albumTracks.size} titre(s)",
+                                        artworkKey = ArtworkStore.albumKey(album),
+                                        artworkVersion = artworkVersion,
+                                        onBack = { detailName = null; detailTab = null },
+                                        onPlay = { albumTracks.firstOrNull()?.let { playerViewModel.play(it, albumTracks) } },
+                                        onArtwork = { chooseArtwork(ArtworkStore.albumKey(album)) },
+                                    )
+                                }
+                                items(albumTracks, key = { "album-${album}-${it.id}" }) { track ->
+                                    TrackListItem(
+                                        track = track,
+                                        artworkVersion = artworkVersion,
+                                        isCurrent = track.id == currentTrack?.id,
+                                        isLiked = likedTrackIds.contains(track.id),
+                                        onClick = { playerViewModel.play(track, albumTracks) },
+                                        onLike = { playerViewModel.toggleLike(track.id) },
+                                        onLongPress = { openTrackEditor(track) },
+                                        selected = false,
+                                        onMore = { expandedMenuTrackId = track.id },
+                                    )
+                                    if (expandedMenuTrackId == track.id) {
+                                        TrackContextMenu(
+                                            { expandedMenuTrackId = null },
+                                            { playerViewModel.playNext(track) },
+                                            { playerViewModel.addToQueue(track) },
+                                            { playlistTracksToAdd = listOf(track); playlistPickerOpen = true },
+                                            { openTrackEditor(track) },
+                                            { pendingDeleteTracks = listOf(track) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                item { SectionHeading("Albums", "${groupedAlbums.size} albums") }
+                                items(groupedAlbums.keys.sorted(), key = { "album-$it" }) { albumName ->
+                                    val albumTracks = groupedAlbums[albumName].orEmpty()
+                                    CollectionRow(
+                                        title = albumName,
+                                        subtitle = "${albumTracks.size} titre(s)",
+                                        icon = Icons.Filled.Album,
+                                        artworkKey = ArtworkStore.albumKey(albumName),
+                                        artworkVersion = artworkVersion,
+                                        onArtwork = { chooseArtwork(ArtworkStore.albumKey(albumName)) },
+                                        onClick = {
+                                            detailName = albumName
+                                            detailTab = LibraryTab.Albums
+                                        },
+                                    )
+                                }
                             }
                         }
                         LibraryTab.Folders -> {
                             val groupedFolders = tracks.groupBy { folderOf(it.uri) }
-                            item { SectionHeading("Dossiers", "${groupedFolders.size} dossiers") }
-                            items(groupedFolders.entries.sortedBy { it.key }) { (folder, folderTracks) ->
-                                CollectionRow(
-                                    title = folder,
-                                    subtitle = "${folderTracks.size} fichier(s)",
-                                    icon = Icons.Filled.Folder,
-                                    onClick = { folderTracks.firstOrNull()?.let { playerViewModel.play(it, folderTracks) } },
-                                )
+                            val folder = detailName.takeIf { detailTab == LibraryTab.Folders }
+                            if (folder != null) {
+                                val folderTracks = groupedFolders[folder].orEmpty()
+                                item {
+                                    DetailHeader(
+                                        title = folder.substringAfterLast('/'),
+                                        subtitle = "${folderTracks.size} fichier(s)",
+                                        artworkKey = null,
+                                        artworkVersion = artworkVersion,
+                                        onBack = { detailName = null; detailTab = null },
+                                        onPlay = { folderTracks.firstOrNull()?.let { playerViewModel.play(it, folderTracks) } },
+                                    )
+                                }
+                                items(folderTracks, key = { "folder-${it.id}" }) { track ->
+                                    TrackListItem(
+                                        track = track,
+                                        artworkVersion = artworkVersion,
+                                        isCurrent = track.id == currentTrack?.id,
+                                        isLiked = likedTrackIds.contains(track.id),
+                                        onClick = { playerViewModel.play(track, folderTracks) },
+                                        onLike = { playerViewModel.toggleLike(track.id) },
+                                        onLongPress = { openTrackEditor(track) },
+                                        onMore = { expandedMenuTrackId = track.id },
+                                    )
+                                    if (expandedMenuTrackId == track.id) {
+                                        TrackContextMenu(
+                                            { expandedMenuTrackId = null },
+                                            { playerViewModel.playNext(track) },
+                                            { playerViewModel.addToQueue(track) },
+                                            { playlistTracksToAdd = listOf(track); playlistPickerOpen = true },
+                                            { openTrackEditor(track) },
+                                            { pendingDeleteTracks = listOf(track) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                item { SectionHeading("Dossiers", "${groupedFolders.size} dossiers") }
+                                items(groupedFolders.entries.sortedBy { it.key }, key = { "folder-${it.key}" }) { (folderPath, folderTracks) ->
+                                    CollectionRow(
+                                        title = folderPath.substringAfterLast('/'),
+                                        subtitle = "${folderTracks.size} fichier(s)",
+                                        icon = Icons.Filled.Folder,
+                                        onClick = {
+                                            detailName = folderPath
+                                            detailTab = LibraryTab.Folders
+                                        },
+                                    )
+                                }
                             }
                         }
                         LibraryTab.Playlists -> {
-                            val favorites = playerViewModel.getFavorites()
-                            item {
-                                SectionHeading("Playlists", "${favorites.size} favoris")
-                                Button(
-                                    onClick = {
-                                        val playlist = currentTrack?.let { listOf(it) } ?: emptyList()
-                                        createdPlaylists = createdPlaylists + listOf(playlist)
-                                    },
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = VoxOrange),
-                                ) { Text("+ Nouvelle playlist") }
-                            }
-                            if (favorites.isEmpty()) {
+                            val playlist = detailName.takeIf { detailTab == LibraryTab.Playlists }
+                            if (playlist != null) {
+                                val playlistTracks = if (playlist == PlayerViewModel.FAVORITES) {
+                                    playerViewModel.getFavorites()
+                                } else {
+                                    playlists.firstOrNull { it.name == playlist }?.let(playerViewModel::getPlaylistTracks).orEmpty()
+                                }
                                 item {
-                                    Text(
-                                        "Aucune playlist pour le moment.",
-                                        modifier = Modifier.padding(24.dp),
-                                        color = VoxMuted,
+                                    DetailHeader(
+                                        title = playlist,
+                                        subtitle = "${playlistTracks.size} titre(s)",
+                                        artworkKey = ArtworkStore.playlistKey(playlist),
+                                        artworkVersion = artworkVersion,
+                                        onBack = { detailName = null; detailTab = null },
+                                        onPlay = { playlistTracks.firstOrNull()?.let { playerViewModel.play(it, playlistTracks) } },
+                                        onArtwork = { chooseArtwork(ArtworkStore.playlistKey(playlist)) },
                                     )
                                 }
-                            } else {
-                                items(favorites, key = { it.id }) { track ->
+                                items(playlistTracks, key = { "playlist-$playlist-${it.id}" }) { track ->
                                     TrackListItem(
                                         track = track,
+                                        artworkVersion = artworkVersion,
                                         isCurrent = track.id == currentTrack?.id,
-                                        isLiked = true,
-                                        selected = selectedTrackIds.contains(track.id),
+                                        isLiked = likedTrackIds.contains(track.id),
+                                        onClick = { playerViewModel.play(track, playlistTracks) },
+                                        onLike = { playerViewModel.removeFromPlaylist(playlist, track) },
+                                        onLongPress = { openTrackEditor(track) },
+                                        onMore = { expandedMenuTrackId = track.id },
+                                        actionIcon = Icons.Filled.Close,
+                                        actionContentDescription = "Retirer de la playlist",
+                                    )
+                                    if (expandedMenuTrackId == track.id) {
+                                        TrackContextMenu(
+                                            { expandedMenuTrackId = null },
+                                            { playerViewModel.playNext(track) },
+                                            { playerViewModel.addToQueue(track) },
+                                            { playlistTracksToAdd = listOf(track); playlistPickerOpen = true },
+                                            { openTrackEditor(track) },
+                                            { pendingDeleteTracks = listOf(track) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                val allPlaylists = listOf(
+                                    UserPlaylist(PlayerViewModel.FAVORITES, playerViewModel.getFavorites().map { it.id }),
+                                ) + playlists
+                                item {
+                                    SectionHeading("Playlists", "${allPlaylists.size} playlist(s)")
+                                    Button(
+                                        onClick = { createPlaylistDialog = true },
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = VoxOrange),
+                                    ) { Text("+ Nouvelle playlist") }
+                                }
+                                items(allPlaylists, key = { "playlist-${it.name}" }) { item ->
+                                    CollectionRow(
+                                        title = item.name,
+                                        subtitle = "${item.trackIds.size} titre(s)",
+                                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                                        artworkKey = ArtworkStore.playlistKey(item.name),
+                                        artworkVersion = artworkVersion,
+                                        onArtwork = { chooseArtwork(ArtworkStore.playlistKey(item.name)) },
                                         onClick = {
-                                            if (isSelectionMode) {
-                                                selectedTrackIds = if (selectedTrackIds.contains(track.id)) {
-                                                    selectedTrackIds - track.id
-                                                } else {
-                                                    selectedTrackIds + track.id
-                                                }
-                                            } else {
-                                                playerViewModel.play(track, favorites)
-                                            }
-                                        },
-                                        onLike = { playerViewModel.toggleLike(track.id) },
-                                        onLongPress = {
-                                            isSelectionMode = true
-                                            selectedTrackIds = selectedTrackIds + track.id
+                                            detailName = item.name
+                                            detailTab = LibraryTab.Playlists
                                         },
                                     )
                                 }
@@ -816,19 +983,190 @@ fun PlayerScreen(
                     DropdownMenuItem(
                         text = { Text("Ajouter à la playlist") },
                         onClick = {
-                            currentTrack?.let { createdPlaylists = createdPlaylists + listOf(listOf(it)) }
+                            playlistTracksToAdd = playerViewModel.tracks.value.filter { selectedTrackIds.contains(it.id) }
+                            playlistPickerOpen = playlistTracksToAdd.isNotEmpty()
                             selectionMenuExpanded = false
                         },
                     )
-                    DropdownMenuItem(text = { Text("Ajouter à l'album") }, onClick = { selectionMenuExpanded = false })
-                    DropdownMenuItem(text = { Text("Supprimer") }, onClick = { selectionMenuExpanded = false })
+                    DropdownMenuItem(
+                        text = { Text("Supprimer") },
+                        onClick = {
+                            pendingDeleteTracks = playerViewModel.tracks.value.filter { selectedTrackIds.contains(it.id) }
+                            selectionMenuExpanded = false
+                        },
+                    )
                 }
             }
         }
     }
+
+    if (queueSheetOpen) {
+        ModalBottomSheet(onDismissRequest = { queueSheetOpen = false }) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                Text("File d'attente", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(20.dp))
+                if (queue.isEmpty()) {
+                    Text("La file d'attente est vide.", color = VoxMuted, modifier = Modifier.padding(20.dp))
+                } else {
+                    LazyColumn(Modifier.height(420.dp)) {
+                        itemsIndexed(queue, key = { index, track -> "$index-${track.id}" }) { index, track ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(if (track.id == currentTrack?.id) VoxOrange.copy(alpha = 0.18f) else Color.Transparent)
+                                    .clickable {
+                                        playerViewModel.play(track, queue.drop(index))
+                                        queueSheetOpen = false
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrackArtwork(track, Modifier.size(46.dp), artworkVersion = artworkVersion)
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(track.title, color = if (track.id == currentTrack?.id) VoxOrangeLight else Color.White, maxLines = 1)
+                                    Text(track.artist, color = VoxMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                }
+                                IconButton(onClick = { playerViewModel.removeFromQueue(index) }) {
+                                    Icon(Icons.Filled.Close, "Retirer de la file", tint = VoxMuted)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editTrack?.let { track ->
+        AlertDialog(
+            onDismissRequest = { editTrack = null },
+            title = { Text("Informations et illustration") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Titre") }, singleLine = true)
+                    OutlinedTextField(value = editArtist, onValueChange = { editArtist = it }, label = { Text("Artiste") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { chooseArtwork(ArtworkStore.trackKey(track)) }) { Text("Changer l'illustration") }
+                        TextButton(onClick = {
+                            ArtworkStore.reset(context, ArtworkStore.trackKey(track))
+                            artworkVersion++
+                        }) { Text("Réinitialiser") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    playerViewModel.saveTrackDetails(track, editTitle.trim(), editArtist.trim())
+                    editTrack = null
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { editTrack = null }) { Text("Fermer") } },
+        )
+    }
+
+    if (playlistPickerOpen && playlistTracksToAdd.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { playlistTracksToAdd = emptyList(); playlistPickerOpen = false },
+            title = { Text("Ajouter à une playlist") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        playlistTracksToAdd.forEach { playerViewModel.addToPlaylist(PlayerViewModel.FAVORITES, it) }
+                        playlistTracksToAdd = emptyList()
+                        playlistPickerOpen = false
+                    }) { Text("Favoris") }
+                    playlists.forEach { playlist ->
+                        TextButton(onClick = {
+                            playlistTracksToAdd.forEach { playerViewModel.addToPlaylist(playlist.name, it) }
+                            playlistTracksToAdd = emptyList()
+                            playlistPickerOpen = false
+                        }) { Text(playlist.name) }
+                    }
+                    TextButton(onClick = {
+                        playlistPickerOpen = false
+                        createPlaylistDialog = true
+                    }) { Text("+ Nouvelle playlist") }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                playlistTracksToAdd = emptyList()
+                playlistPickerOpen = false
+            }) { Text("Fermer") } },
+        )
+    }
+
+    if (createPlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                createPlaylistDialog = false
+                newPlaylistName = ""
+                playlistCreationError = null
+            },
+            title = { Text("Nouvelle playlist") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = {
+                            newPlaylistName = it
+                            playlistCreationError = null
+                        },
+                        label = { Text("Nom de la playlist") },
+                        singleLine = true,
+                    )
+                    playlistCreationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (playerViewModel.createPlaylist(newPlaylistName)) {
+                        playlistTracksToAdd.forEach { playerViewModel.addToPlaylist(newPlaylistName.trim(), it) }
+                        newPlaylistName = ""
+                        createPlaylistDialog = false
+                        playlistTracksToAdd = emptyList()
+                        playlistPickerOpen = false
+                        playlistCreationError = null
+                    } else {
+                        playlistCreationError = "Choisissez un nom non vide et différent des playlists existantes."
+                    }
+                }) { Text("Créer") }
+            },
+            dismissButton = { TextButton(onClick = {
+                createPlaylistDialog = false
+                newPlaylistName = ""
+                playlistTracksToAdd = emptyList()
+                playlistCreationError = null
+            }) { Text("Annuler") } },
+        )
+    }
+
+    if (pendingDeleteTracks.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTracks = emptyList() },
+            title = { Text("Supprimer de la bibliothèque ?") },
+            text = { Text("Ces titres seront retirés de la bibliothèque et de la file d'attente, sans supprimer les fichiers du téléphone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteTracks.forEach(playerViewModel::removeTrack)
+                    pendingDeleteTracks = emptyList()
+                    isSelectionMode = false
+                    selectedTrackIds = emptySet()
+                }) { Text("Supprimer") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteTracks = emptyList() }) { Text("Annuler") } },
+        )
+    }
+
+    artworkError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { artworkError = null },
+            title = { Text("Illustration indisponible") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { artworkError = null }) { Text("OK") } },
+        )
+    }
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun FullPlayerSheet(
     playerViewModel: PlayerViewModel,
     voiceListening: Boolean,
@@ -841,9 +1179,9 @@ fun FullPlayerSheet(
     val speed by playerViewModel.speed.collectAsState()
     val likedTrackIds by playerViewModel.likedTrackIds.collectAsState()
     val queue by playerViewModel.queue.collectAsState()
+    val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
     var positionMs by remember { mutableStateOf(0L) }
     var showQueue by remember { mutableStateOf(false) }
-    var shuffleEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentTrack) {
         positionMs = 0L
@@ -875,38 +1213,19 @@ fun FullPlayerSheet(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(if (showQueue) "File d'attente" else "Lecture en cours", fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Text("Lecture en cours", fontWeight = FontWeight.SemiBold, color = Color.White)
                     Box(
                         Modifier.padding(top = 6.dp).width(92.dp).height(3.dp).clip(RoundedCornerShape(4.dp))
                             .background(Brush.horizontalGradient(listOf(VoxOrange, VoxOrangeLight))),
                     )
                 }
-                IconButton(onClick = { showQueue = !showQueue }) {
+                IconButton(onClick = { showQueue = true }) {
                     Icon(Icons.AutoMirrored.Filled.List, "Afficher la file d'attente", tint = VoxOrangeLight)
                 }
             }
 
             if (showQueue) {
-                if (queue.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("La file d'attente est vide.", color = VoxMuted)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    ) {
-                        items(queue, key = { it.id }) { track ->
-                            CollectionRow(
-                                title = track.title,
-                                subtitle = track.artist,
-                                icon = Icons.Filled.MusicNote,
-                                onClick = { playerViewModel.play(track, queue) },
-                                highlighted = track.id == currentTrack?.id,
-                            )
-                        }
-                    }
-                }
+                Spacer(Modifier.weight(1f))
             } else if (currentTrack == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Aucune musique trouvée.", style = MaterialTheme.typography.bodyLarge, color = VoxMuted)
@@ -974,8 +1293,7 @@ fun FullPlayerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircleControl(Icons.Filled.Shuffle, "Lecture aléatoire", selected = shuffleEnabled) {
-                            shuffleEnabled = !shuffleEnabled
-                            playerViewModel.setShuffle(shuffleEnabled)
+                            playerViewModel.setShuffle(!shuffleEnabled)
                         }
                         CircleControl(Icons.Filled.SkipPrevious, "Précédent") { playerViewModel.previous() }
                         Surface(
@@ -1042,6 +1360,40 @@ fun FullPlayerSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+        }
+        if (showQueue) {
+            ModalBottomSheet(onDismissRequest = { showQueue = false }) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                    Text("File d'attente", style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(20.dp))
+                    if (queue.isEmpty()) {
+                        Text("La file d'attente est vide.", color = VoxMuted, modifier = Modifier.padding(20.dp))
+                    } else {
+                        LazyColumn(Modifier.height(420.dp)) {
+                            itemsIndexed(queue, key = { index, track -> "$index-${track.id}" }) { index, track ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .background(if (track.id == currentTrack?.id) VoxOrange.copy(alpha = 0.18f) else Color.Transparent)
+                                        .clickable {
+                                            playerViewModel.play(track, queue.drop(index))
+                                            showQueue = false
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TrackArtwork(track, Modifier.size(46.dp))
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(track.title, color = if (track.id == currentTrack?.id) VoxOrangeLight else Color.White, maxLines = 1)
+                                        Text(track.artist, color = VoxMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                    }
+                                    IconButton(onClick = { playerViewModel.removeFromQueue(index) }) {
+                                        Icon(Icons.Filled.Close, "Retirer de la file", tint = VoxMuted)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1119,6 +1471,7 @@ fun MicIndicator(
 @Composable
 private fun TrackListItem(
     track: Track,
+    artworkVersion: Int = 0,
     isCurrent: Boolean,
     isLiked: Boolean,
     onClick: () -> Unit,
@@ -1126,6 +1479,8 @@ private fun TrackListItem(
     onLongPress: () -> Unit,
     selected: Boolean = false,
     onMore: (() -> Unit)? = null,
+    actionIcon: ImageVector? = null,
+    actionContentDescription: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -1134,7 +1489,7 @@ private fun TrackListItem(
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TrackArtwork(track, Modifier.size(58.dp))
+        TrackArtwork(track, Modifier.size(58.dp), artworkVersion = artworkVersion)
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -1155,9 +1510,10 @@ private fun TrackListItem(
         }
         IconButton(onClick = onLike, modifier = Modifier.size(40.dp)) {
             Icon(
-                if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.OutlinedThumbUp,
-                contentDescription = if (isLiked) "Retirer des favoris" else "Ajouter aux favoris",
-                tint = if (isLiked) VoxOrangeLight else VoxMuted,
+                actionIcon ?: if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.OutlinedThumbUp,
+                contentDescription = actionContentDescription
+                    ?: if (isLiked) "Retirer des favoris" else "Ajouter aux favoris",
+                tint = if (actionIcon != null || isLiked) VoxOrangeLight else VoxMuted,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -1174,11 +1530,31 @@ private fun TrackListItem(
 }
 
 @Composable
+private fun TrackContextMenu(
+    onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onQueue: () -> Unit,
+    onPlaylist: () -> Unit,
+    onTag: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("Lire ensuite") }, onClick = { onPlayNext(); onDismiss() })
+        DropdownMenuItem(text = { Text("Ajouter à la file d'attente") }, onClick = { onQueue(); onDismiss() })
+        DropdownMenuItem(text = { Text("Ajouter à une playlist") }, onClick = { onPlaylist(); onDismiss() })
+        DropdownMenuItem(text = { Text("Étiquette") }, onClick = { onTag(); onDismiss() })
+        DropdownMenuItem(text = { Text("Supprimer") }, onClick = { onDelete(); onDismiss() })
+    }
+}
+
+@Composable
 private fun TrackArtwork(
     track: Track,
     modifier: Modifier = Modifier,
     large: Boolean = false,
+    artworkVersion: Int = 0,
 ) {
+    val context = LocalContext.current
     val palettes = listOf(
         listOf(Color(0xFF3220A0), Color(0xFF9B1DCC), Color(0xFFFF6B00)),
         listOf(Color(0xFF004D9C), Color(0xFF5117A5), Color(0xFFFF4E85)),
@@ -1186,6 +1562,10 @@ private fun TrackArtwork(
         listOf(Color(0xFF061C60), Color(0xFF2C1A9A), Color(0xFFFF6B00)),
     )
     val colors = palettes[Math.floorMod(track.id.hashCode(), palettes.size)]
+    val artworkUri = remember(track.uri, track.album, artworkVersion) {
+        ArtworkStore.get(context, ArtworkStore.trackKey(track))
+            ?: ArtworkStore.get(context, ArtworkStore.albumKey(track.album))
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(if (large) 30.dp else 12.dp))
@@ -1197,19 +1577,28 @@ private fun TrackArtwork(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Filled.MusicNote,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(if (large) 96.dp else 26.dp),
-        )
-        if (large) {
-            Text(
-                text = track.title.take(1).uppercase(),
-                color = VoxOrangeLight.copy(alpha = 0.7f),
-                fontSize = 76.sp,
-                fontWeight = FontWeight.Black,
+        if (artworkUri != null) {
+            AsyncImage(
+                model = artworkUri,
+                contentDescription = "Illustration de ${track.title}",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
             )
+        } else {
+            Icon(
+                imageVector = Icons.Filled.MusicNote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(if (large) 96.dp else 26.dp),
+            )
+            if (large) {
+                Text(
+                    text = track.title.take(1).uppercase(),
+                    color = VoxOrangeLight.copy(alpha = 0.7f),
+                    fontSize = 76.sp,
+                    fontWeight = FontWeight.Black,
+                )
+            }
         }
     }
 }
@@ -1252,7 +1641,6 @@ private fun CategoryTile(
 private fun SectionHeading(
     title: String,
     action: String? = null,
-    onAction: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
@@ -1272,22 +1660,19 @@ private fun SectionHeading(
             overflow = TextOverflow.Ellipsis,
         )
         if (action != null) {
-            TextButton(onClick = onAction) {
-                Text(action, color = VoxOrangeLight, maxLines = 1)
-                Icon(Icons.Filled.ExpandMore, null, tint = VoxOrangeLight)
-            }
+            Text(action, color = VoxOrangeLight, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }
 
 @Composable
-private fun DiscoveryCard(track: Track, onClick: () -> Unit) {
+private fun DiscoveryCard(track: Track, artworkVersion: Int = 0, onClick: () -> Unit) {
     Card(
         modifier = Modifier.padding(start = 14.dp, bottom = 4.dp).width(178.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = VoxCard),
     ) {
-        TrackArtwork(track, Modifier.fillMaxWidth().height(154.dp))
+        TrackArtwork(track, Modifier.fillMaxWidth().height(154.dp), artworkVersion = artworkVersion)
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(track.title, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artist, color = VoxMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -1302,25 +1687,102 @@ private fun CollectionRow(
     icon: ImageVector,
     onClick: () -> Unit,
     highlighted: Boolean = false,
+    artworkKey: String? = null,
+    artworkVersion: Int = 0,
+    onArtwork: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
+        ArtworkTile(
+            key = artworkKey,
             modifier = Modifier.size(54.dp),
-            shape = RoundedCornerShape(14.dp),
-            color = if (highlighted) VoxOrange.copy(alpha = 0.25f) else VoxCard,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (highlighted) VoxOrangeLight else Color.White)
-            }
-        }
+            fallbackIcon = icon,
+            highlighted = highlighted,
+            artworkVersion = artworkVersion,
+        )
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = VoxMuted, style = MaterialTheme.typography.bodySmall)
         }
+        if (onArtwork != null) {
+            IconButton(onClick = onArtwork) {
+                Icon(Icons.Filled.Edit, "Changer l'illustration", tint = VoxOrangeLight)
+            }
+        }
         if (highlighted) Icon(Icons.Filled.PlayArrow, "En cours", tint = VoxOrangeLight)
+    }
+}
+
+@Composable
+private fun ArtworkTile(
+    key: String?,
+    modifier: Modifier = Modifier,
+    fallbackIcon: ImageVector = Icons.Filled.Album,
+    highlighted: Boolean = false,
+    artworkVersion: Int = 0,
+) {
+    val context = LocalContext.current
+    val artworkUri = remember(key, artworkVersion) { key?.let { ArtworkStore.get(context, it) } }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    if (highlighted) listOf(VoxOrange.copy(alpha = 0.25f), VoxOrange.copy(alpha = 0.1f))
+                    else listOf(VoxCard, VoxDeepPurple),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (artworkUri != null) {
+            AsyncImage(
+                model = artworkUri,
+                contentDescription = "Illustration",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Icon(fallbackIcon, null, tint = if (highlighted) VoxOrangeLight else Color.White)
+        }
+    }
+}
+
+@Composable
+private fun DetailHeader(
+    title: String,
+    subtitle: String,
+    artworkKey: String?,
+    artworkVersion: Int,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onArtwork: (() -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ Retour", color = VoxOrangeLight) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ArtworkTile(
+                key = artworkKey,
+                modifier = Modifier.size(92.dp),
+                artworkVersion = artworkVersion,
+            )
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 2)
+                Text(subtitle, color = VoxMuted)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
+            Button(onClick = onPlay, colors = ButtonDefaults.buttonColors(containerColor = VoxOrange)) {
+                Icon(Icons.Filled.PlayArrow, null)
+                Text("Tout lire")
+            }
+            if (onArtwork != null) {
+                TextButton(onClick = onArtwork) { Text("Changer l'illustration", color = VoxOrangeLight) }
+            }
+        }
     }
 }
 
@@ -1367,7 +1829,14 @@ fun VoxMenu(
 fun EqualizerScreen(
     levels: List<Int>,
     onBandLevelChange: (Int, Int) -> Unit,
+    onPreset: (List<Int>) -> Unit,
 ) {
+    val presets = listOf(
+        "Neutre" to listOf(0, 0, 0, 0, 0),
+        "Basses" to listOf(8, 5, 0, -2, -3),
+        "Voix" to listOf(-2, 1, 5, 4, 1),
+        "Aigus" to listOf(-3, -2, 0, 4, 7),
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1380,6 +1849,11 @@ fun EqualizerScreen(
             style = MaterialTheme.typography.titleLarge,
         )
         Spacer(modifier = Modifier.size(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            presets.forEach { (name, values) ->
+                TextButton(onClick = { onPreset(values) }) { Text(name) }
+            }
+        }
         levels.forEachIndexed { index, level ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1409,7 +1883,11 @@ fun EqualizerScreen(
 @Composable
 fun CarModeScreen(
     isCarMode: Boolean,
+    isPlaying: Boolean,
     onToggleCarMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1427,6 +1905,22 @@ fun CarModeScreen(
             text = if (isCarMode) "Le mode voiture est actif: commandes simplifiees." else "Le mode voiture est inactif.",
             style = MaterialTheme.typography.bodyLarge,
         )
+        Spacer(modifier = Modifier.size(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onPrevious, modifier = Modifier.size(88.dp)) {
+                Icon(Icons.Filled.SkipPrevious, "Précédent", modifier = Modifier.size(36.dp))
+            }
+            Button(onClick = onPlayPause, modifier = Modifier.size(104.dp)) {
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    "Lecture ou pause",
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+            Button(onClick = onNext, modifier = Modifier.size(88.dp)) {
+                Icon(Icons.Filled.SkipNext, "Suivant", modifier = Modifier.size(36.dp))
+            }
+        }
         Spacer(modifier = Modifier.size(24.dp))
         Button(onClick = onToggleCarMode, modifier = Modifier.fillMaxWidth()) {
             Text(if (isCarMode) "Desactiver" else "Activer")
@@ -1488,7 +1982,7 @@ fun TimerScreen(
             Text("+")
         }
         Spacer(modifier = Modifier.size(8.dp))
-        Button(onClick = { onSetMinutes(if (minutes <= 0) 30 else minutes - 1) }) {
+        Button(onClick = { onSetMinutes((minutes - 1).coerceAtLeast(0)) }) {
             Text("-")
         }
         Spacer(modifier = Modifier.size(24.dp))

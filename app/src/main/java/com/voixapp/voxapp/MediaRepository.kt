@@ -7,12 +7,12 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ShuffleOrder
 
 class MediaRepository(context: Context) {
 
-    private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
+    private val exoPlayer: ExoPlayer = PlaybackEngine.player(context)
     private val metadataRetriever = MediaMetadataRetriever()
 
     private val tracks = mutableListOf<Track>()
@@ -95,12 +95,29 @@ class MediaRepository(context: Context) {
         exoPlayer.setPlaybackSpeed(speed)
     }
 
-    fun getCurrentTrack(): Track? = tracks.getOrNull(currentIndex)
+    fun getPlaybackSpeed(): Float = exoPlayer.playbackParameters.speed
 
-    fun play(track: Track, autoPlay: Boolean = true) {
-        val index = tracks.indexOf(track).takeIf { it >= 0 } ?: 0
-        currentIndex = index
-        exoPlayer.setMediaItem(MediaItem.fromUri(track.uri), true)
+    fun getCurrentTrack(): Track? {
+        val mediaId = exoPlayer.currentMediaItem?.mediaId
+        return tracks.firstOrNull { it.id.toString() == mediaId } ?: tracks.getOrNull(currentIndex)
+    }
+
+    fun addPlayerListener(listener: Player.Listener) {
+        exoPlayer.addListener(listener)
+    }
+
+    fun removePlayerListener(listener: Player.Listener) {
+        exoPlayer.removeListener(listener)
+    }
+
+    fun play(track: Track, queue: List<Track> = emptyList(), autoPlay: Boolean = true) {
+        val playbackQueue = if (queue.isEmpty()) {
+            listOf(track)
+        } else {
+            listOf(track) + queue.filterNot { it.id == track.id }
+        }
+        currentIndex = tracks.indexOf(track).takeIf { it >= 0 } ?: 0
+        exoPlayer.setMediaItems(playbackQueue.map(::mediaItem), 0, 0L)
         exoPlayer.prepare()
         if (autoPlay) {
             exoPlayer.play()
@@ -109,10 +126,31 @@ class MediaRepository(context: Context) {
     }
 
     fun setShuffle(enabled: Boolean) {
-        exoPlayer.setShuffleOrder(
-            if (enabled) ShuffleOrder.DefaultShuffleOrder(System.currentTimeMillis().toInt()) else ShuffleOrder.UnshuffledShuffleOrder(0)
-        )
+        exoPlayer.shuffleModeEnabled = enabled
     }
+
+    fun enqueueNext(track: Track) {
+        val insertionIndex = (exoPlayer.currentMediaItemIndex + 1).coerceAtLeast(0)
+        exoPlayer.addMediaItem(insertionIndex, mediaItem(track))
+    }
+
+    fun enqueue(track: Track) {
+        exoPlayer.addMediaItem(mediaItem(track))
+    }
+
+    fun removeQueueItem(index: Int) {
+        if (index in 0 until exoPlayer.mediaItemCount) exoPlayer.removeMediaItem(index)
+    }
+
+    fun getPlaybackQueue(): List<Track> = (0 until exoPlayer.mediaItemCount).mapNotNull { index ->
+        val item = exoPlayer.getMediaItemAt(index)
+        tracks.firstOrNull { it.id.toString() == item.mediaId }
+            ?: item.localConfiguration?.uri?.toString()?.let { uri -> tracks.firstOrNull { it.uri == uri } }
+    }
+
+    fun getCurrentQueueIndex(): Int = exoPlayer.currentMediaItemIndex
+
+    fun getShuffleEnabled(): Boolean = exoPlayer.shuffleModeEnabled
 
     fun playCurrentTrack() {
         val track = tracks.getOrNull(currentIndex) ?: return
@@ -144,22 +182,37 @@ class MediaRepository(context: Context) {
     }
 
     fun next() {
-        if (tracks.isEmpty()) return
-        currentIndex = ((currentIndex + 1) % tracks.size).also { play(tracks[it]) }
+        if (exoPlayer.hasNextMediaItem()) {
+            exoPlayer.seekToNextMediaItem()
+            exoPlayer.play()
+            exoPlayer.currentMediaItem?.mediaId?.toLongOrNull()?.let { id ->
+                currentIndex = tracks.indexOfFirst { it.id == id }.coerceAtLeast(0)
+            }
+        } else if (tracks.isNotEmpty()) {
+            currentIndex = ((currentIndex + 1) % tracks.size)
+            play(tracks[currentIndex])
+        }
     }
 
     fun previous() {
         if (tracks.isEmpty()) return
         if (exoPlayer.hasPreviousMediaItem()) {
             exoPlayer.seekToPreviousMediaItem()
-            currentIndex = exoPlayer.currentMediaItemIndex
+            exoPlayer.currentMediaItem?.mediaId?.toLongOrNull()?.let { id ->
+                currentIndex = tracks.indexOfFirst { it.id == id }.coerceAtLeast(0)
+            }
         } else if (currentIndex > 0) {
             currentIndex -= 1
             play(tracks[currentIndex])
         }
     }
 
-    fun isPlaying(): Boolean = playing
+    private fun mediaItem(track: Track): MediaItem = MediaItem.Builder()
+        .setMediaId(track.id.toString())
+        .setUri(track.uri)
+        .build()
+
+    fun isPlaying(): Boolean = exoPlayer.isPlaying
 
     fun setDuckingEnabled(enabled: Boolean) {
         duckingEnabled = enabled
@@ -191,7 +244,6 @@ class MediaRepository(context: Context) {
     }
 
     fun release() {
-        exoPlayer.release()
         try {
             metadataRetriever.release()
         } catch (e: Exception) {
