@@ -13,6 +13,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoxApp"
+rootProject.name = "KifVox"
 
 include(":app")

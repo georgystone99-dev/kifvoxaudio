@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.VoxApp" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.KifVox" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#0B0718</item>
         <item name="android:statusBarColor">#140B29</item>
         <item name="android:navigationBarColor">#0B0718</item>
